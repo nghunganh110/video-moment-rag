@@ -1,0 +1,10 @@
+{
+  "version": "2.0",
+  "generator": "eval/eval_rag.py:make_split",
+  "frames": "Rendered JPEGs with labeled roadside scenes and visible sign text",
+  "transcripts": "Authored timed text fixtures",
+  "ocr": "Recognized from rendered JPEG bytes at evaluation time",
+  "splits": ["dev", "test"],
+  "evaluation_unit": "video_id and timestamp",
+  "timestamp_tolerance_seconds": 4
+}

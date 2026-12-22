@@ -1,0 +1,2074 @@
+{
+  "timestamp_utc": "2026-12-22T13:53:13.510691+00:00",
+  "device": "cuda",
+  "hardware": "NVIDIA GeForce RTX 4060 Laptop GPU",
+  "models": {
+    "visual": "/home/hunganh/Code/elcom/.local-models/clip-ViT-B-32",
+    "text_and_ocr": "BAAI/bge-small-en-v1.5",
+    "reranker": "cross-encoder/ms-marco-MiniLM-L-6-v2"
+  },
+  "unavailable_models": {},
+  "ocr_engine": "auto (tesseract 5.2.0 installed)",
+  "dev_frames": 12,
+  "test_frames": 12,
+  "dev_queries": 44,
+  "test_queries": 44,
+  "dev_thresholds": {
+    "visual": 0.2467658370733261,
+    "text": 0.7928322553634644,
+    "ocr": 0.6340276598930359
+  },
+  "ocr_sign_matches": 10,
+  "dev_ocr_ms": 1770.1601320004556,
+  "test_ocr_ms": 1834.582305999902,
+  "test_ablations": [
+    {
+      "config": "visual_only",
+      "status": "complete",
+      "hit_at_1": 0.4,
+      "hit_at_3": 0.475,
+      "recall_at_5": 0.5,
+      "mrr_at_5": 0.4383333333333333,
+      "citation_grounding_at_1": 0.4,
+      "false_abstention_rate": 0.25,
+      "unanswerable_block_rate": 1.0,
+      "latency": {
+        "visual": {
+          "p50_ms": 2.7718005003407598,
+          "p95_ms": 3.4786792999966565
+        },
+        "fusion": {
+          "p50_ms": 0.06770549998691422,
+          "p95_ms": 0.10752064968073682
+        },
+        "rerank": null,
+        "total": {
+          "p50_ms": 3.0423409994000394,
+          "p95_ms": 3.661276899765653
+        }
+      },
+      "errors": [
+        {
+          "q": "When is this mentioned in the audio? inspect the elevated pedestrian walkway",
+          "category": "text",
+          "gt": [
+            "test_clip_0",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-23?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_0",
+            20
+          ],
+          "observed": [
+            "test_clip_2",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? tighten the left front wheel bolts",
+          "category": "text",
+          "gt": [
+            "test_clip_0",
+            44
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-30?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_0",
+            44
+          ],
+          "observed": [
+            "test_clip_2",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? there is roadwork near the railway depot",
+          "category": "text",
+          "gt": [
+            "test_clip_0",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-37?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_0",
+            68
+          ],
+          "observed": [
+            "test_clip_2",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the yellow truck on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_1",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? the secondary power cell needs charging",
+          "category": "text",
+          "gt": [
+            "test_clip_1",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-44?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_1",
+            20
+          ],
+          "observed": [
+            "test_clip_2",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? pedestrian access continues via an underpass",
+          "category": "text",
+          "gt": [
+            "test_clip_1",
+            44
+          ],
+          "observed": [
+            "test_clip_3",
+            20.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-51?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_1",
+            44
+          ],
+          "observed": [
+            "test_clip_2",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? the emergency phone is working",
+          "category": "text",
+          "gt": [
+            "test_clip_1",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-58?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_1",
+            68
+          ],
+          "observed": [
+            "test_clip_2",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? drivers need to take the second exit",
+          "category": "text",
+          "gt": [
+            "test_clip_2",
+            20
+          ],
+          "observed": [
+            "test_clip_3",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-65?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_2",
+            20
+          ],
+          "observed": [
+            "test_clip_2",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? the street cleaning schedule changes on sunday",
+          "category": "text",
+          "gt": [
+            "test_clip_2",
+            44
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-72?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_2",
+            44
+          ],
+          "observed": [
+            "test_clip_2",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? the roadside camera needs a new enclosure",
+          "category": "text",
+          "gt": [
+            "test_clip_2",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? hail is forecast late in the evening",
+          "category": "text",
+          "gt": [
+            "test_clip_3",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-86?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_3",
+            20
+          ],
+          "observed": [
+            "test_clip_2",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the green barrier on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_3",
+            44
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-93?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_3",
+            44
+          ],
+          "observed": [
+            "test_clip_2",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? the footpath is reopening after inspection",
+          "category": "text",
+          "gt": [
+            "test_clip_3",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-100?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_3",
+            68
+          ],
+          "observed": [
+            "test_clip_2",
+            68.0
+          ],
+          "underlying_ocr": null
+        }
+      ]
+    },
+    {
+      "config": "text_only",
+      "status": "complete",
+      "hit_at_1": 0.25,
+      "hit_at_3": 0.25,
+      "recall_at_5": 0.25,
+      "mrr_at_5": 0.25,
+      "citation_grounding_at_1": 0.25,
+      "false_abstention_rate": 0.75,
+      "unanswerable_block_rate": 1.0,
+      "latency": {
+        "text": {
+          "p50_ms": 4.081165999650693,
+          "p95_ms": 5.491955600473376
+        },
+        "fusion": {
+          "p50_ms": 0.05462299986902508,
+          "p95_ms": 0.08270574944617692
+        },
+        "rerank": null,
+        "total": {
+          "p50_ms": 4.292969999369234,
+          "p95_ms": 5.7930065001983175
+        }
+      },
+      "errors": [
+        {
+          "q": "Find the yellow bus on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_0",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-23?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_0",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Show the yellow bus next to the GATE-23 sign",
+          "category": "cross_modal",
+          "gt": [
+            "test_clip_0",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the green bus on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_0",
+            44
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-30?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_0",
+            44
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the orange bus on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_0",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-37?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_0",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the yellow truck on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_1",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-44?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_1",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Show the yellow truck next to the GATE-44 sign",
+          "category": "cross_modal",
+          "gt": [
+            "test_clip_1",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the green truck on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_1",
+            44
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-51?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_1",
+            44
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the orange truck on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_1",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? the emergency phone is working",
+          "category": "text",
+          "gt": [
+            "test_clip_1",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-58?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_1",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the yellow bicycle on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_2",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-65?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_2",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Show the yellow bicycle next to the GATE-65 sign",
+          "category": "cross_modal",
+          "gt": [
+            "test_clip_2",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the green bicycle on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_2",
+            44
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-72?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_2",
+            44
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the orange bicycle on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_2",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-79?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_2",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the yellow barrier on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_3",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-86?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_3",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Show the yellow barrier next to the GATE-86 sign",
+          "category": "cross_modal",
+          "gt": [
+            "test_clip_3",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the green barrier on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_3",
+            44
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? the west gate parking area is full",
+          "category": "text",
+          "gt": [
+            "test_clip_3",
+            44
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-93?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_3",
+            44
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the orange barrier on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_3",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-100?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_3",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        }
+      ]
+    },
+    {
+      "config": "ocr_only",
+      "status": "complete",
+      "hit_at_1": 0.325,
+      "hit_at_3": 0.325,
+      "recall_at_5": 0.325,
+      "mrr_at_5": 0.325,
+      "citation_grounding_at_1": 0.325,
+      "false_abstention_rate": 0.6,
+      "unanswerable_block_rate": 1.0,
+      "latency": {
+        "ocr": {
+          "p50_ms": 4.294645999834756,
+          "p95_ms": 6.846635749525376
+        },
+        "fusion": {
+          "p50_ms": 0.06390600037775584,
+          "p95_ms": 0.11235334995944869
+        },
+        "rerank": null,
+        "total": {
+          "p50_ms": 4.505694500039681,
+          "p95_ms": 7.107233800024915
+        }
+      },
+      "errors": [
+        {
+          "q": "Find the yellow bus on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_0",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? inspect the elevated pedestrian walkway",
+          "category": "text",
+          "gt": [
+            "test_clip_0",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the green bus on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_0",
+            44
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? tighten the left front wheel bolts",
+          "category": "text",
+          "gt": [
+            "test_clip_0",
+            44
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the orange bus on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_0",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? there is roadwork near the railway depot",
+          "category": "text",
+          "gt": [
+            "test_clip_0",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the yellow truck on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_1",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? the secondary power cell needs charging",
+          "category": "text",
+          "gt": [
+            "test_clip_1",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the green truck on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_1",
+            44
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? pedestrian access continues via an underpass",
+          "category": "text",
+          "gt": [
+            "test_clip_1",
+            44
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the orange truck on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_1",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? the emergency phone is working",
+          "category": "text",
+          "gt": [
+            "test_clip_1",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the yellow bicycle on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_2",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? drivers need to take the second exit",
+          "category": "text",
+          "gt": [
+            "test_clip_2",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-65?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_2",
+            20
+          ],
+          "observed": [
+            "test_clip_2",
+            44.0
+          ],
+          "underlying_ocr": "GATE-72"
+        },
+        {
+          "q": "Show the yellow bicycle next to the GATE-65 sign",
+          "category": "cross_modal",
+          "gt": [
+            "test_clip_2",
+            20
+          ],
+          "observed": [
+            "test_clip_2",
+            44.0
+          ],
+          "underlying_ocr": "GATE-72"
+        },
+        {
+          "q": "Find the green bicycle on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_2",
+            44
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? the street cleaning schedule changes on sunday",
+          "category": "text",
+          "gt": [
+            "test_clip_2",
+            44
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the orange bicycle on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_2",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? the roadside camera needs a new enclosure",
+          "category": "text",
+          "gt": [
+            "test_clip_2",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-79?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_2",
+            68
+          ],
+          "observed": [
+            "test_clip_1",
+            68.0
+          ],
+          "underlying_ocr": "GATE-58"
+        },
+        {
+          "q": "Find the yellow barrier on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_3",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? hail is forecast late in the evening",
+          "category": "text",
+          "gt": [
+            "test_clip_3",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the green barrier on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_3",
+            44
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? the west gate parking area is full",
+          "category": "text",
+          "gt": [
+            "test_clip_3",
+            44
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the orange barrier on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_3",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? the footpath is reopening after inspection",
+          "category": "text",
+          "gt": [
+            "test_clip_3",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        }
+      ]
+    },
+    {
+      "config": "2way_visual_text",
+      "status": "complete",
+      "hit_at_1": 0.2,
+      "hit_at_3": 0.525,
+      "recall_at_5": 0.675,
+      "mrr_at_5": 0.39083333333333337,
+      "citation_grounding_at_1": 0.2,
+      "false_abstention_rate": 0.05,
+      "unanswerable_block_rate": 1.0,
+      "latency": {
+        "visual": {
+          "p50_ms": 6.541991500398581,
+          "p95_ms": 9.798725249993367
+        },
+        "text": {
+          "p50_ms": 6.044765000297048,
+          "p95_ms": 10.190588049545115
+        },
+        "fusion": {
+          "p50_ms": 0.07891050017860834,
+          "p95_ms": 0.13057205001132388
+        },
+        "rerank": null,
+        "total": {
+          "p50_ms": 6.7996839998158976,
+          "p95_ms": 11.353564799856033
+        }
+      },
+      "errors": [
+        {
+          "q": "Find the yellow bus on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_0",
+            20
+          ],
+          "observed": [
+            "test_clip_0",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? inspect the elevated pedestrian walkway",
+          "category": "text",
+          "gt": [
+            "test_clip_0",
+            20
+          ],
+          "observed": [
+            "test_clip_3",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-23?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_0",
+            20
+          ],
+          "observed": [
+            "test_clip_2",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Show the yellow bus next to the GATE-23 sign",
+          "category": "cross_modal",
+          "gt": [
+            "test_clip_0",
+            20
+          ],
+          "observed": [
+            "test_clip_0",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the green bus on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_0",
+            44
+          ],
+          "observed": [
+            "test_clip_0",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? tighten the left front wheel bolts",
+          "category": "text",
+          "gt": [
+            "test_clip_0",
+            44
+          ],
+          "observed": [
+            "test_clip_2",
+            20.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-30?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_0",
+            44
+          ],
+          "observed": [
+            "test_clip_3",
+            44.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? there is roadwork near the railway depot",
+          "category": "text",
+          "gt": [
+            "test_clip_0",
+            68
+          ],
+          "observed": [
+            "test_clip_3",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-37?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_0",
+            68
+          ],
+          "observed": [
+            "test_clip_3",
+            44.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the yellow truck on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_1",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-44?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_1",
+            20
+          ],
+          "observed": [
+            "test_clip_3",
+            44.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Show the yellow truck next to the GATE-44 sign",
+          "category": "cross_modal",
+          "gt": [
+            "test_clip_1",
+            20
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the green truck on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_1",
+            44
+          ],
+          "observed": [
+            "test_clip_0",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-51?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_1",
+            44
+          ],
+          "observed": [
+            "test_clip_2",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the orange truck on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_1",
+            68
+          ],
+          "observed": [
+            "test_clip_0",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? the emergency phone is working",
+          "category": "text",
+          "gt": [
+            "test_clip_1",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-58?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_1",
+            68
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the yellow bicycle on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_2",
+            20
+          ],
+          "observed": [
+            "test_clip_0",
+            20.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? drivers need to take the second exit",
+          "category": "text",
+          "gt": [
+            "test_clip_2",
+            20
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-65?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_2",
+            20
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the green bicycle on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_2",
+            44
+          ],
+          "observed": [
+            "test_clip_2",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? the street cleaning schedule changes on sunday",
+          "category": "text",
+          "gt": [
+            "test_clip_2",
+            44
+          ],
+          "observed": [
+            "test_clip_3",
+            20.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-72?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_2",
+            44
+          ],
+          "observed": [
+            "test_clip_3",
+            44.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the orange bicycle on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_2",
+            68
+          ],
+          "observed": [
+            "test_clip_0",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "When is this mentioned in the audio? the roadside camera needs a new enclosure",
+          "category": "text",
+          "gt": [
+            "test_clip_2",
+            68
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-79?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_2",
+            68
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the yellow barrier on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_3",
+            20
+          ],
+          "observed": [
+            "test_clip_0",
+            20.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-86?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_3",
+            20
+          ],
+          "observed": [
+            "test_clip_2",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Show the yellow barrier next to the GATE-86 sign",
+          "category": "cross_modal",
+          "gt": [
+            "test_clip_3",
+            20
+          ],
+          "observed": [
+            "test_clip_2",
+            20.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the green barrier on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_3",
+            44
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-93?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_3",
+            44
+          ],
+          "observed": [
+            "test_clip_2",
+            68.0
+          ],
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-100?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_3",
+            68
+          ],
+          "observed": [
+            "test_clip_3",
+            44.0
+          ],
+          "underlying_ocr": null
+        }
+      ]
+    },
+    {
+      "config": "3way_rrf_gated",
+      "status": "complete",
+      "hit_at_1": 0.25,
+      "hit_at_3": 0.625,
+      "recall_at_5": 0.7,
+      "mrr_at_5": 0.43000000000000005,
+      "citation_grounding_at_1": 0.25,
+      "false_abstention_rate": 0.05,
+      "unanswerable_block_rate": 1.0,
+      "latency": {
+        "visual": {
+          "p50_ms": 12.545277500521479,
+          "p95_ms": 16.427471199813226
+        },
+        "text": {
+          "p50_ms": 11.682750000090891,
+          "p95_ms": 15.458333549622694
+        },
+        "ocr": {
+          "p50_ms": 11.757014500290097,
+          "p95_ms": 16.384692699693915
+        },
+        "fusion": {
+          "p50_ms": 0.10844100006579538,
+          "p95_ms": 0.16367905045626685
+        },
+        "rerank": null,
+        "total": {
+          "p50_ms": 12.792294499831769,
+          "p95_ms": 17.86174549988573
+        }
+      },
+      "errors": [
+        {
+          "q": "When is this mentioned in the audio? inspect the elevated pedestrian walkway",
+          "category": "text",
+          "gt": [
+            "test_clip_0",
+            20
+          ],
+          "observed": [
+            "test_clip_3",
+            68.0
+          ],
+          "underlying_ocr": "GATE-100"
+        },
+        {
+          "q": "Which frame displays the sign GATE-23?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_0",
+            20
+          ],
+          "observed": [
+            "test_clip_3",
+            44.0
+          ],
+          "underlying_ocr": "GATE-93"
+        },
+        {
+          "q": "Find the green bus on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_0",
+            44
+          ],
+          "observed": [
+            "test_clip_0",
+            68.0
+          ],
+          "underlying_ocr": "GATE-37"
+        },
+        {
+          "q": "When is this mentioned in the audio? tighten the left front wheel bolts",
+          "category": "text",
+          "gt": [
+            "test_clip_0",
+            44
+          ],
+          "observed": [
+            "test_clip_2",
+            44.0
+          ],
+          "underlying_ocr": "GATE-72"
+        },
+        {
+          "q": "Which frame displays the sign GATE-30?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_0",
+            44
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": "GATE-51"
+        },
+        {
+          "q": "Find the orange bus on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_0",
+            68
+          ],
+          "observed": [
+            "test_clip_0",
+            20.0
+          ],
+          "underlying_ocr": "GATE-23"
+        },
+        {
+          "q": "When is this mentioned in the audio? there is roadwork near the railway depot",
+          "category": "text",
+          "gt": [
+            "test_clip_0",
+            68
+          ],
+          "observed": [
+            "test_clip_3",
+            68.0
+          ],
+          "underlying_ocr": "GATE-100"
+        },
+        {
+          "q": "Which frame displays the sign GATE-37?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_0",
+            68
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": "GATE-51"
+        },
+        {
+          "q": "Find the yellow truck on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_1",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-44?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_1",
+            20
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": "GATE-51"
+        },
+        {
+          "q": "Show the yellow truck next to the GATE-44 sign",
+          "category": "cross_modal",
+          "gt": [
+            "test_clip_1",
+            20
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": "GATE-51"
+        },
+        {
+          "q": "Find the orange truck on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_1",
+            68
+          ],
+          "observed": [
+            "test_clip_0",
+            20.0
+          ],
+          "underlying_ocr": "GATE-23"
+        },
+        {
+          "q": "When is this mentioned in the audio? the emergency phone is working",
+          "category": "text",
+          "gt": [
+            "test_clip_1",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Which frame displays the sign GATE-58?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_1",
+            68
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": "GATE-51"
+        },
+        {
+          "q": "Find the yellow bicycle on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_2",
+            20
+          ],
+          "observed": [
+            "test_clip_0",
+            20.0
+          ],
+          "underlying_ocr": "GATE-23"
+        },
+        {
+          "q": "When is this mentioned in the audio? drivers need to take the second exit",
+          "category": "text",
+          "gt": [
+            "test_clip_2",
+            20
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": "GATE-51"
+        },
+        {
+          "q": "Which frame displays the sign GATE-65?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_2",
+            20
+          ],
+          "observed": [
+            "test_clip_3",
+            44.0
+          ],
+          "underlying_ocr": "GATE-93"
+        },
+        {
+          "q": "Show the yellow bicycle next to the GATE-65 sign",
+          "category": "cross_modal",
+          "gt": [
+            "test_clip_2",
+            20
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": "GATE-51"
+        },
+        {
+          "q": "Find the green bicycle on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_2",
+            44
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": "GATE-51"
+        },
+        {
+          "q": "When is this mentioned in the audio? the street cleaning schedule changes on sunday",
+          "category": "text",
+          "gt": [
+            "test_clip_2",
+            44
+          ],
+          "observed": [
+            "test_clip_3",
+            68.0
+          ],
+          "underlying_ocr": "GATE-100"
+        },
+        {
+          "q": "Which frame displays the sign GATE-72?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_2",
+            44
+          ],
+          "observed": [
+            "test_clip_3",
+            44.0
+          ],
+          "underlying_ocr": "GATE-93"
+        },
+        {
+          "q": "Find the orange bicycle on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_2",
+            68
+          ],
+          "observed": [
+            "test_clip_0",
+            20.0
+          ],
+          "underlying_ocr": "GATE-23"
+        },
+        {
+          "q": "When is this mentioned in the audio? the roadside camera needs a new enclosure",
+          "category": "text",
+          "gt": [
+            "test_clip_2",
+            68
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": "GATE-51"
+        },
+        {
+          "q": "Which frame displays the sign GATE-79?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_2",
+            68
+          ],
+          "observed": [
+            "test_clip_3",
+            68.0
+          ],
+          "underlying_ocr": "GATE-100"
+        },
+        {
+          "q": "Find the yellow barrier on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_3",
+            20
+          ],
+          "observed": [
+            "test_clip_0",
+            20.0
+          ],
+          "underlying_ocr": "GATE-23"
+        },
+        {
+          "q": "Which frame displays the sign GATE-86?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_3",
+            20
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": "GATE-51"
+        },
+        {
+          "q": "Show the yellow barrier next to the GATE-86 sign",
+          "category": "cross_modal",
+          "gt": [
+            "test_clip_3",
+            20
+          ],
+          "observed": [
+            "test_clip_3",
+            68.0
+          ],
+          "underlying_ocr": "GATE-100"
+        },
+        {
+          "q": "Find the green barrier on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_3",
+            44
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": "GATE-51"
+        },
+        {
+          "q": "Find the orange barrier on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_3",
+            68
+          ],
+          "observed": [
+            "test_clip_0",
+            20.0
+          ],
+          "underlying_ocr": "GATE-23"
+        },
+        {
+          "q": "Which frame displays the sign GATE-100?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_3",
+            68
+          ],
+          "observed": [
+            "test_clip_3",
+            44.0
+          ],
+          "underlying_ocr": "GATE-93"
+        }
+      ]
+    },
+    {
+      "config": "3way_rrf_rerank_gated",
+      "status": "complete",
+      "hit_at_1": 0.6,
+      "hit_at_3": 0.775,
+      "recall_at_5": 0.825,
+      "mrr_at_5": 0.6862499999999999,
+      "citation_grounding_at_1": 0.6,
+      "false_abstention_rate": 0.05,
+      "unanswerable_block_rate": 1.0,
+      "latency": {
+        "visual": {
+          "p50_ms": 11.44245499972385,
+          "p95_ms": 17.095678049690832
+        },
+        "text": {
+          "p50_ms": 11.025630500171246,
+          "p95_ms": 17.100012349965255
+        },
+        "ocr": {
+          "p50_ms": 10.678655999981856,
+          "p95_ms": 17.452402350045304
+        },
+        "fusion": {
+          "p50_ms": 0.09333949992651469,
+          "p95_ms": 0.16779855000095267
+        },
+        "rerank": {
+          "p50_ms": 4.548648500531272,
+          "p95_ms": 7.948347650153664
+        },
+        "total": {
+          "p50_ms": 16.657335499985493,
+          "p95_ms": 23.42359030035368
+        }
+      },
+      "errors": [
+        {
+          "q": "Find the green bus on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_0",
+            44
+          ],
+          "observed": [
+            "test_clip_0",
+            68.0
+          ],
+          "underlying_ocr": "GATE-37"
+        },
+        {
+          "q": "Find the orange bus on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_0",
+            68
+          ],
+          "observed": [
+            "test_clip_0",
+            20.0
+          ],
+          "underlying_ocr": "GATE-23"
+        },
+        {
+          "q": "Find the yellow truck on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_1",
+            20
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Show the yellow truck next to the GATE-44 sign",
+          "category": "cross_modal",
+          "gt": [
+            "test_clip_1",
+            20
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": "GATE-51"
+        },
+        {
+          "q": "Find the orange truck on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_1",
+            68
+          ],
+          "observed": [
+            "test_clip_0",
+            20.0
+          ],
+          "underlying_ocr": "GATE-23"
+        },
+        {
+          "q": "When is this mentioned in the audio? the emergency phone is working",
+          "category": "text",
+          "gt": [
+            "test_clip_1",
+            68
+          ],
+          "observed": null,
+          "underlying_ocr": null
+        },
+        {
+          "q": "Find the yellow bicycle on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_2",
+            20
+          ],
+          "observed": [
+            "test_clip_0",
+            20.0
+          ],
+          "underlying_ocr": "GATE-23"
+        },
+        {
+          "q": "Which frame displays the sign GATE-65?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_2",
+            20
+          ],
+          "observed": [
+            "test_clip_3",
+            44.0
+          ],
+          "underlying_ocr": "GATE-93"
+        },
+        {
+          "q": "Show the yellow bicycle next to the GATE-65 sign",
+          "category": "cross_modal",
+          "gt": [
+            "test_clip_2",
+            20
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": "GATE-51"
+        },
+        {
+          "q": "Find the green bicycle on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_2",
+            44
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": "GATE-51"
+        },
+        {
+          "q": "Find the orange bicycle on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_2",
+            68
+          ],
+          "observed": [
+            "test_clip_0",
+            20.0
+          ],
+          "underlying_ocr": "GATE-23"
+        },
+        {
+          "q": "Which frame displays the sign GATE-79?",
+          "category": "ocr",
+          "gt": [
+            "test_clip_2",
+            68
+          ],
+          "observed": [
+            "test_clip_3",
+            68.0
+          ],
+          "underlying_ocr": "GATE-100"
+        },
+        {
+          "q": "Find the yellow barrier on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_3",
+            20
+          ],
+          "observed": [
+            "test_clip_0",
+            20.0
+          ],
+          "underlying_ocr": "GATE-23"
+        },
+        {
+          "q": "Show the yellow barrier next to the GATE-86 sign",
+          "category": "cross_modal",
+          "gt": [
+            "test_clip_3",
+            20
+          ],
+          "observed": [
+            "test_clip_3",
+            68.0
+          ],
+          "underlying_ocr": "GATE-100"
+        },
+        {
+          "q": "Find the green barrier on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_3",
+            44
+          ],
+          "observed": [
+            "test_clip_1",
+            44.0
+          ],
+          "underlying_ocr": "GATE-51"
+        },
+        {
+          "q": "Find the orange barrier on the road",
+          "category": "visual",
+          "gt": [
+            "test_clip_3",
+            68
+          ],
+          "observed": [
+            "test_clip_0",
+            20.0
+          ],
+          "underlying_ocr": "GATE-23"
+        }
+      ]
+    }
+  ]
+}

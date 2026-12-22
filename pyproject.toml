@@ -1,0 +1,23 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "video-moment-rag"
+version = "1.0.0"
+description = "Multimodal video search & RAG engine fusing visual (CLIP) and transcript (Whisper) retrieval with cross-modal RRF and confidence gating"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/video_moment_rag"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = ["-ra", "--tb=short"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]

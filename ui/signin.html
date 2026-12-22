@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sign in · MomentSearch</title>
+  <link rel="stylesheet" href="/ui/app.css">
+</head>
+<body class="ms-signin">
+  <main>
+    <h1>Sign in to MomentSearch</h1>
+    <p>Use the access token issued by your workspace administrator.</p>
+    <form id="signin-form">
+      <label for="signin-token">Access token</label>
+      <input id="signin-token" type="password" required autocomplete="off" spellcheck="false">
+      <button type="submit">Sign in</button>
+      <p id="signin-error" role="alert"></p>
+    </form>
+  </main>
+  <!--MS_MODE-->
+  <script src="/ui/common.js"></script>
+  <script src="/ui/signin.js"></script>
+</body>
+</html>

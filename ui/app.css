@@ -1,0 +1,469 @@
+/* MomentSearch — type, motion and texture: the parts Tailwind can't express.
+ *
+ * The design tokens (paper / ink / coral / line, Fraunces + Inter) are declared
+ * in each page's <head> (app.html / demo.html / landing.html / signin.html).
+ * NOTHING here introduces a colour or a typeface that isn't already in that
+ * palette — this file only adds movement.
+ *
+ * Motion budget: entrances are one 60ms cascade, the only looping animations
+ * are the caret and in-progress indicators, and every animation collapses
+ * under prefers-reduced-motion (bottom of file).
+ */
+
+/* ── Base ──────────────────────────────────────────────────────────────────── */
+html,body{background:#FBF7F0;color:#1E1B16;font-family:Inter,system-ui,sans-serif}
+
+/* `hidden` must actually hide. The browser hides [hidden] from its OWN
+   stylesheet, and ANY author display utility outranks that — so an element
+   carrying both `hidden` and a Tailwind class like `flex` stays visible. That
+   silently produces the worst kind of control: one you can see and click that
+   does nothing. */
+[hidden]{display:none!important}
+.display{font-family:Fraunces,Georgia,serif}
+::selection{background:rgba(255,90,60,.22)}
+
+.prose-body{font-size:16px;line-height:1.75;color:#2a261f}
+.prose-body b,.prose-body strong{font-weight:700;color:#1E1B16}
+.prose-body ul{margin:8px 0}
+.prose-body li{position:relative;padding-left:18px;margin:5px 0}
+.prose-body li:before{content:"";position:absolute;left:2px;top:10px;width:6px;height:6px;
+  border-radius:50%;background:#FF5A3C}
+
+/* Citation pill — click to play the moment it points at. */
+.cite{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;
+  padding:0 5px;margin:0 2px;background:rgba(255,90,60,.14);color:#E8472B;
+  border:1px solid rgba(255,90,60,.35);border-radius:6px;font-size:11px;font-weight:700;
+  cursor:pointer;vertical-align:1px;transition:background .18s,color .18s,transform .18s}
+.cite:hover{background:#FF5A3C;color:#fff;transform:translateY(-1px)}
+
+.chip{position:relative;overflow:hidden;font-size:12.5px;padding:7px 13px;border:1px solid #E7DECF;
+  border-radius:999px;background:#fff;color:#4f4738;cursor:pointer;
+  transition:border-color .2s,color .2s,opacity .25s,transform .2s}
+.chip:hover{border-color:#FF5A3C;color:#1E1B16;transform:translateY(-1px)}
+
+.tab{padding:6px 14px;border-radius:999px;cursor:pointer;font-size:13px;border:1px solid #E7DECF;
+  background:#fff;color:#6B6357;transition:border-color .2s,color .2s,background .2s}
+.tab.active{border-color:#FF5A3C;color:#E8472B;background:rgba(255,90,60,.07)}
+
+.shimmer{background:linear-gradient(90deg,#F3ECE0 25%,#FBF7F0 37%,#F3ECE0 63%);
+  background-size:400% 100%;animation:sh 1.3s infinite}
+@keyframes sh{0%{background-position:100% 0}100%{background-position:0 0}}
+
+.fade-in{animation:fi .45s ease both}
+@keyframes fi{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+/* ── Brand lockup ──────────────────────────────────────────────────────────
+ * The "o" of Moment IS the play button, so the wordmark carries the mark and
+ * needs no logo tile beside it. Sized in `em` throughout: set font-size on
+ * .brandName and the mark scales with the text instead of needing its own
+ * numbers per page. The ring and triangle take currentColor (they inherit the
+ * header's ink); only the coral moment-dot is fixed, and it keeps its white
+ * keyline so it reads as a marker sitting ON the ring rather than a blob in it.
+ * overflow:visible matters — the dot is drawn past the viewBox edge.          */
+.brandLock{display:flex;flex-direction:column;align-items:flex-start;line-height:1}
+.brandMain{display:inline-flex;align-items:center;color:#1E1B16;text-decoration:none}
+.brandName{display:inline-flex;align-items:center;font-weight:700;letter-spacing:-.035em;
+  white-space:nowrap}
+.brandO{width:.78em;height:.78em;margin:0 .015em;flex:none;overflow:visible}
+.brandSearch{color:#FF5A3C}
+/* Who made it, directly beneath the product — not competing with it. */
+.brandBy{display:flex;align-items:center;gap:.3rem;margin-top:.32rem;color:#6B6357;
+  font-size:.625rem;font-weight:600;text-decoration:none}
+.brandBy img{height:1rem;width:auto;opacity:.82;transition:opacity .2s ease}
+.brandBy:hover img{opacity:1}
+
+/* ── Paper grain ───────────────────────────────────────────────────────────
+ * A single fixed multiply layer so the whole page reads as printed stock
+ * rather than a flat #FBF7F0 fill. Purely decorative, never interactive.     */
+.grain{position:fixed;inset:0;z-index:60;pointer-events:none;opacity:.04;mix-blend-mode:multiply;
+  background-repeat:repeat;background-size:180px 180px;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/></filter><rect width='180' height='180' filter='url(%23n)'/></svg>")}
+
+/* ── Entrance cascade ──────────────────────────────────────────────────────
+ * Every above-the-fold element gets .rise and a --d slot; 60ms apart.        */
+.rise{opacity:0;animation:rise .62s cubic-bezier(.22,.68,.36,1) forwards;
+  animation-delay:calc(var(--d,0)*60ms)}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+
+/* The Fraunces headline arrives word by word, with a slight settle. */
+.word{display:inline-block;opacity:0;animation:word .7s cubic-bezier(.22,.68,.36,1) forwards;
+  animation-delay:calc(200ms + var(--i,0)*70ms)}
+@keyframes word{from{opacity:0;transform:translateY(20px) rotate(1.4deg)}to{opacity:1;transform:none}}
+
+/* …then the coral word writes itself. A nib sweeps left to right and the
+ * letters appear behind it, so the word reads as being written rather than
+ * faded in. The clip and the nib share one easing curve and one duration, which
+ * is what keeps the pen tip exactly on the edge of the ink for the whole sweep
+ * — they are two properties of the same motion, so they must not drift.
+ *
+ * The curve is symmetric ease-in-out on purpose: a hand accelerates, holds a
+ * steady pace across the word, then settles. A front-loaded ease-out curve
+ * makes the pen sprint through the first letters and crawl through the last,
+ * which reads as a wipe rather than as writing.
+ *
+ * The word's .word wrapper still runs the cascade, but its content starts fully
+ * clipped, so nothing shows through early: the slot arrives empty and then
+ * fills. The .75s delay lands just after the cascade has settled.              */
+.mark{position:relative;white-space:nowrap}
+.mark .ink{display:inline-block}
+@keyframes write{to{clip-path:inset(0 -.06em 0 0)}}
+
+/* The nib: a short coral stroke at the leading edge that lifts off the page
+ * once the word is finished. Its own width is excluded from the travel so it
+ * stops flush with the final letter instead of overshooting.                  */
+.mark .nib{display:none}
+@keyframes nib{
+  0%{left:0;opacity:1}
+  88%{opacity:1}
+  100%{left:100%;opacity:0}
+}
+
+/* …and it signs off with the underline, once the writing is done (.75 + 1.05).
+ * non-scaling-stroke keeps the line an even weight despite the non-uniform
+ * scale that stretching the viewBox to the word's width implies.            */
+.mark svg{position:absolute;left:0;width:100%;bottom:-.16em;height:.36em;overflow:visible}
+.mark path{fill:none;stroke:#FF5A3C;stroke-width:3.4;stroke-linecap:round;
+  vector-effect:non-scaling-stroke;stroke-dasharray:none;stroke-dashoffset:0;
+  animation:none}
+@keyframes draw{to{stroke-dashoffset:0}}
+
+/* ── Typewriter placeholder ────────────────────────────────────────────────
+ * A real element under the textarea (not the placeholder attribute) so it can
+ * carry a blinking caret. Identical padding/size to the textarea, so the two
+ * are pixel-aligned; JS hides it the moment you focus or type.              */
+.ghost{position:absolute;inset:0;pointer-events:none;color:#6B6357;white-space:pre-wrap}
+.ghost.hide{visibility:hidden}
+.caret{display:inline-block;width:1.5px;height:1.05em;margin-left:2px;vertical-align:-.17em;
+  background:#FF5A3C;animation:blink 1.05s steps(1,end) infinite}
+@keyframes blink{50%{opacity:0}}
+
+/* ── Research trace (/demo) ────────────────────────────────────────────────
+ * The retrieval pipeline drawn as pills. All of them are on screen from the
+ * start, dimmed, so the row reads as a DIAGRAM of what will happen before you
+ * ask anything; then each lights as the server reports reaching it.
+ *
+ * Three states, and the dim default is load-bearing: a stage the server never
+ * reached stays dim, which is the honest reading of "this didn't happen" — as
+ * opposed to a spinner, which would imply it's still coming.                 */
+.trace-pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:5px 10px;
+  border-radius:999px;border:1px solid #E7DECF;background:#fff;color:#6B6357;opacity:.5;
+  cursor:pointer;transition:opacity .2s,border-color .2s,color .2s,box-shadow .2s}
+.trace-pill.run{opacity:1;border-color:#FF5A3C;color:#E8472B;box-shadow:0 0 0 3px rgba(255,90,60,.12)}
+.trace-pill.done{opacity:1;border-color:#cfe8d6;color:#1f7a43}
+
+/* ── Results ───────────────────────────────────────────────────────────────
+ * Moment cards land in sequence rather than all at once.                     */
+.pop{opacity:0;animation:pop .5s cubic-bezier(.22,.68,.36,1) forwards;
+  animation-delay:calc(var(--i,0)*55ms)}
+@keyframes pop{from{opacity:0;transform:translateY(12px) scale(.985)}to{opacity:1;transform:none}}
+
+/* ── Workspace (/app) ──────────────────────────────────────────────────────
+ * One page: videos in a permanent rail, and a right pane whose CONTENT is
+ * derived from those videos (body[data-view] — add | processing | ask). There is
+ * no stepper and nothing to navigate, because "add / processing / ask" were
+ * never really places — they are just what state your videos are in. Nothing is
+ * stored about which view you're on, so it can't go stale.                    */
+.view{display:none}
+body[data-view="add"]        #viewAdd,
+body[data-view="processing"] #viewProc{display:block}
+body[data-view="ask"]        #viewAsk{display:flex}
+
+/* The rail is permanent from md up. Below that it would eat the whole screen,
+ * so it becomes an overlay drawer toggled from the header. */
+#side{display:flex}
+@media (max-width:767px){
+  #side{position:fixed;left:0;right:0;top:57px;bottom:0;z-index:40;display:none;
+    width:auto;border-right:0;box-shadow:0 10px 40px rgba(30,27,22,.12)}
+  body[data-side="open"] #side{display:flex}
+}
+
+/* Add-videos disclosure: the ▾ turns, and the summary marker is ours. */
+#addBox summary::-webkit-details-marker{display:none}
+#addBox[open] .chev{transform:rotate(180deg)}
+
+/* A video row in the rail. The checkbox IS the search scope, so an unchecked row
+ * recedes — you can see at a glance what a question will actually search. */
+.vidRow{transition:border-color .18s,background .18s,opacity .18s}
+.vidRow[data-off="1"]{opacity:.45}
+.vidRow[data-off="1"]:hover{opacity:.75}
+
+/* ── Ingest pipeline (step 2) ──────────────────────────────────────────────
+ * The five stages a video moves through, drawn as a track per video so the
+ * wait is legible instead of a spinner: which stage, and how far into it.    */
+.stage{display:flex;align-items:center;gap:6px;flex:1;min-width:0}
+.stage .bar{flex:1;height:4px;border-radius:999px;background:#F3ECE0;overflow:hidden}
+.stage .bar i{display:block;height:100%;width:0;background:#FF5A3C;border-radius:999px;
+  transition:width .6s ease}
+.stage[data-on="done"] .bar i{width:100%}
+.stage[data-on="now"]  .bar i{width:var(--p,38%)}
+/* Indeterminate: a stage that's running but reports no percentage. */
+.stage[data-on="now"][data-indet] .bar i{width:38%;animation:sweep 1.6s ease-in-out infinite}
+.stage .nm{font-size:9.5px;letter-spacing:.04em;text-transform:uppercase;color:#6B6357;
+  white-space:nowrap}
+.stage[data-on="now"] .nm{color:#E8472B;font-weight:700}
+.stage[data-on="done"] .nm{color:#1f7a43}
+
+/* ── Answer (page 3) ───────────────────────────────────────────────────────
+ * One answer on screen at a time — asking again replaces it. It fades in so the
+ * swap reads as a new result rather than a flicker.                          */
+#answer .ans{animation:fi .45s ease both}
+
+/* With nothing asked yet the search sits in the MIDDLE of its column — without
+ * this the page is a few controls under the header and several hundred pixels
+ * of nothing, which read as broken rather than empty. There is nothing to
+ * scroll in that state, so askTop simply takes the height.
+ *
+ * Once an answer exists, #viewAsk is ONE scroll region and BOTH children take
+ * their natural height: the question box scrolls up out of the way with the
+ * answer. It used to be a pinned header above a nested #answer scroller, which
+ * meant the wheel did nothing unless the pointer happened to be over the answer,
+ * and the tallest thing on screen scrolled inside the shortest box.
+ * body[data-ans] is set by renderAnswer.                                      */
+body[data-ans="0"] #askTop{flex:1 1 auto;display:flex;flex-direction:column;justify-content:center}
+body[data-ans="0"] #answer{flex:0 0 auto}
+body[data-ans="1"] #askTop,
+body[data-ans="1"] #answer{flex:0 0 auto}
+
+/* ── Sign-in sheet ─────────────────────────────────────────────────────────
+ * A sheet from the bottom on phones, a centred card on desktop.              */
+#authCard{animation:sheet .38s cubic-bezier(.22,.68,.36,1) both}
+@keyframes sheet{from{opacity:0;transform:translateY(22px) scale(.985)}to{opacity:1;transform:none}}
+
+/* Search button: a quiet pulse while the answer is in flight. */
+#go.busy{animation:pulse 1.15s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.55;transform:scale(.94)}}
+
+/* The stage the server is on right now. One looping dot, and only ever on the
+ * CURRENT stage — the finished ones carry a static ✓, so the motion marks the
+ * live step rather than decorating the whole list. */
+.dotPulse{display:block;width:7px;height:7px;border-radius:999px;background:#FF5A3C;
+  animation:dotPulse 1.1s ease-in-out infinite}
+@keyframes dotPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.72)}}
+
+/* `sweep` drives the indeterminate fill in the processing pane's stage track
+ * (.stage[data-indet], above) — that one is labelled, so a moving fill reads as
+ * "this named stage is running". The video row in the rail used to borrow it as
+ * a position:absolute coral pill slung across the bottom of the whole row,
+ * which is not what a 4px track wants and read as a blob on the video. Gone: a
+ * row now draws a bar only when the worker reports a real percentage.         */
+@keyframes sweep{0%{transform:translateX(-100%)}100%{transform:translateX(265%)}}
+
+/* ── Reduced motion ────────────────────────────────────────────────────────
+ * Everything above is decoration; none of it carries meaning that survives
+ * only in the movement. So: land on the final frame immediately.            */
+
+/* ── Text balance (ported from the internal app's landing) ─────────────── */
+/* A display line that ends on a single short word reads as a mistake at any
+   size, and this headline did it at every breakpoint ("...in any / video.").
+   balance evens the line lengths; pretty only guards the last line, which is
+   what body copy needs. Both degrade to normal wrapping where unsupported. */
+.balance{text-wrap:balance}
+.pretty{text-wrap:pretty}
+
+/* ── Step spine ────────────────────────────────────────────────────────────
+ * The hairline through the numerals says "sequence": one rule spanning the whole
+ * row with the three dots threaded onto it, so the row reads across before it
+ * reads down any single step. It runs edge to edge rather than stopping at the
+ * outer two dots - a rule that ends exactly where the first and last dot sit
+ * reads as a measured span between them, which is the wrong idea; carrying it
+ * past both says the sequence is a continuous line the steps are placed on.
+ * Nothing here needs the column geometry any more, so the ends are 0 and the
+ * dots (solid coral, z-10) sit over it rather than interrupting it.
+ *
+ * Vertically the dot is nudged .125rem by .step-num below, so its centre is
+ * 1.125rem down, not 1rem; the half-pixel then pulls the 1px rule onto that
+ * centre instead of a pixel below it.                                         */
+.spine{top:calc(1.125rem - .5px);left:0;right:0}
+
+/* Solid coral badge rather than an outline on paper: at 32px an outline reads
+   as a bullet, not a step in a sequence - the filled dot is what the spine
+   (above) and the mobile rail (below) both need to visually anchor into. */
+.step-num{top:.125rem}
+
+/* Below sm the grid is one column and .spine (a horizontal rule) has nothing
+   to span, so the sequence cue would vanish entirely without this: a vertical
+   rail down the badge column. Row heights vary with text wrap, so this can't
+   be pinned to the last badge's exact centre the way .spine pins to a fixed
+   row height - anchoring 1rem short of both ends (roughly the first and last
+   badge's centre) reads as "runs through the steps" without needing that. */
+.spine-v{top:1rem;left:1rem;bottom:1rem}
+
+/* ── The proof strip ───────────────────────────────────────────────────────
+ * The card under the hero is a diagram of the mechanism, and the mechanism is
+ * a SEQUENCE: a question arrives, every frame and every spoken word gets
+ * scanned, one second wins. Drawn static it showed only the last step — a lit
+ * marker with no account of how it came to be lit — so it read as decoration
+ * rather than as the proof it is meant to be.
+ *
+ * The delays below are tied to the geometry in landing.html: the sweep crosses
+ * the axis in 3s starting at 1.6s, and each tick and waveform bar lights at
+ * the moment the sweep actually reaches it (--i is set per element there, and
+ * the per-step figures are the sweep duration divided by the 13 tick gaps and
+ * 23 bar gaps: 3s/13 = .2308s, 3s/23 = .1304s).                              */
+.pt-tick{fill:#F3ECE0;stroke:#E7DECF}
+.pt-bar{fill:#6B6357;opacity:.35}
+.pt-scan{opacity:0}
+.pt-hit-bar{opacity:0;transform-box:fill-box;transform-origin:50% 100%;transform:scaleY(0)}
+.pt-cap{opacity:0}
+.pt-q::after{content:"";display:inline-block;width:2px;height:.92em;background:#FF5A3C;
+  margin-left:3px;vertical-align:-.1em;opacity:0}
+.proof.typing .pt-q::after{opacity:1;animation:pt-caret 1s steps(1) infinite}
+
+/* The status line, and the pulse that says the thing is working. */
+.pt-search,.pt-found{opacity:0}
+.pt-dot{width:7px;height:7px;border-radius:50%;background:#FF5A3C;flex:none}
+
+/* The moments it actually returned. Real thumbnails from the real corpus, so
+   the timestamps and the relevance words below them are a captured result
+   rather than a mock-up — which is also why the strip above carries no
+   timestamp of its own any more: three moments from three different videos
+   can't honestly sit on one video's timeline. It scans the corpus; these
+   cards carry the detail. */
+.pt-card{opacity:0}
+.pt-shot{position:relative;aspect-ratio:16/9;border-radius:8px;overflow:hidden;
+  background:#E7DECF;border:1px solid #E7DECF}
+.pt-shot img{width:100%;height:100%;object-fit:cover;display:block}
+.pt-ts{position:absolute;bottom:4px;left:4px;padding:1px 5px;border-radius:4px;
+  background:rgba(30,27,22,.82);color:#fff;font-size:9px;font-weight:700;font-variant-numeric:tabular-nums}
+.pt-rel{display:inline-flex;align-items:center;font-size:10px;font-weight:700;margin-top:5px;
+  font-variant-numeric:tabular-nums}
+.pt-rel-hi{color:#1f7a43}
+.pt-rel-mid{color:#8a6d1a}
+.pt-rel-lo{color:#6B6357}
+.pt-ct{margin-top:2px;font-size:10px;line-height:1.35;color:#6B6357;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+
+.proof.play .pt-search{animation:pt-fade .4s ease 1.6s both, pt-out .3s ease 4.6s both}
+.proof.play .pt-dot{animation:pt-pulse 1s ease-in-out 1.6s 3 both}
+.proof.play .pt-found{animation:pt-fade .4s ease 4.8s both}
+.proof.play .pt-scan{animation:pt-sweep 3s linear 1.6s both}
+.proof.play .pt-tick{animation:pt-lit .6s ease both;animation-delay:calc(1.6s + var(--i)*.2308s)}
+.proof.play .pt-bar{animation:pt-litbar .6s ease both;animation-delay:calc(1.6s + var(--i)*.1304s)}
+/* Two animations, not two rules — a second rule would overwrite the shorthand.
+   Both delays are derived from --i, so a marker lights as the sweep reaches it
+   and steps aside 150ms later, wherever it sits on the axis. */
+.proof.play .pt-hit-dim{animation:pt-lit .6s ease calc(1.6s + var(--i)*.2308s) both,
+  pt-out .3s ease calc(1.75s + var(--i)*.2308s) both}
+.proof.play .pt-hit-bar{animation:pt-grow .5s cubic-bezier(.2,1.5,.4,1) both;
+  animation-delay:calc(1.75s + var(--i)*.2308s)}
+.proof.play .pt-card{animation:pt-rise .55s cubic-bezier(.2,1.1,.4,1) both;
+  animation-delay:calc(4.8s + var(--i)*.22s)}
+.proof.play .pt-cap{animation:pt-fade .5s ease 5.7s both}
+
+@keyframes pt-caret{50%{opacity:0}}
+@keyframes pt-pulse{
+  0%,100%{transform:scale(1);box-shadow:0 0 0 0 rgba(255,90,60,.55)}
+  50%{transform:scale(1.3);box-shadow:0 0 0 7px rgba(255,90,60,0)}
+}
+@keyframes pt-sweep{
+  0%{opacity:0;transform:translateX(0)}
+  6%{opacity:1} 94%{opacity:1}
+  100%{opacity:0;transform:translateX(440px)}
+}
+@keyframes pt-lit{0%,100%{fill:#F3ECE0;stroke:#E7DECF}40%{fill:#FFD8CD;stroke:#FFAF9A}}
+@keyframes pt-litbar{0%,100%{opacity:.35}40%{opacity:.9}}
+@keyframes pt-out{to{opacity:0}}
+@keyframes pt-grow{from{opacity:0;transform:scaleY(0)}to{opacity:1;transform:scaleY(1)}}
+@keyframes pt-rise{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:none}}
+@keyframes pt-fade{to{opacity:1}}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:1ms!important;animation-iteration-count:1!important;
+    transition-duration:1ms!important;scroll-behavior:auto!important}
+  .word,.rise{opacity:1}
+  .mark path{stroke-dashoffset:0}
+  /* the written word must end up readable, and the pen has no business
+     appearing at all when motion is unwelcome */
+  .mark .ink{clip-path:none}
+  .mark .nib{display:none}
+  /* The 1ms duration above collapses the proof strip's animations but does NOT
+     touch their delays, so without this the diagram would sit blank and then
+     snap together four seconds later. Land on the finished diagram at once,
+     and drop the sweep and the caret entirely — both are pure movement. */
+  .proof.play *{animation-delay:0s!important}
+  .proof .pt-scan,.proof .pt-search{display:none}
+  .proof .pt-q::after{display:none}
+  .proof .pt-hit-bar{opacity:1;transform:scaleY(1)}
+  .proof .pt-hit-dim{opacity:0}
+  .proof .pt-found,.proof .pt-cap{opacity:1}
+  .proof .pt-card{opacity:1;transform:none}
+}
+
+/* ---- Synced transcript panel (the player modal) ---- */
+.tline{display:block;width:100%;text-align:left;border-radius:.5rem;padding:.4rem .55rem;
+  margin-bottom:2px;line-height:1.4;font-size:.8rem;color:#5b6169;cursor:pointer;
+  transition:background .12s,color .12s;}
+.tline:hover{background:rgba(0,0,0,.05);}
+.tline .ts{display:inline-block;min-width:38px;font-variant-numeric:tabular-nums;
+  font-size:.68rem;color:#9aa0a6;margin-right:.45rem;}
+.tline.active{background:rgba(226,104,60,.12);color:#1a1a1a;}
+.tline.active .ts{color:#e2683c;font-weight:600;}
+
+/* ── Speaker recognition: the switch and the receipt ────────────────────────
+ * The control is a REAL checkbox, visually replaced by a switch, so keyboard,
+ * focus and screen readers keep working (role="switch" carries the semantics)
+ * and workspace.js still reads #diarizeChk.checked at submit time exactly as
+ * before. The <i> must follow the input: the checked state is drawn through
+ * the adjacent-sibling selector.
+ *
+ * Geometry from the handoff: 34x20 track, 16px knob, 2px inset, so the travel
+ * is 34 - 16 - (2*2) = 14px. */
+.sw{position:relative;display:inline-block;width:34px;height:20px;flex:none}
+.sw input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.sw i{position:absolute;inset:0;border-radius:999px;background:#DCD5C7;
+  transition:background .18s ease;pointer-events:none}
+.sw i::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;
+  border-radius:999px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.18);
+  transition:transform .18s ease}
+.sw input:checked + i{background:#E86649}
+.sw input:checked + i::after{transform:translateX(14px)}
+.sw input:focus-visible + i{outline:2px solid #B82C14;outline-offset:2px}
+.sw input:disabled{cursor:not-allowed}
+
+/* The per-row receipt: what that video was ACTUALLY indexed with, stamped when
+   it was queued. Deliberately inert — it is a record, not a control, so it
+   carries no hover, no pointer and no focus ring. Flipping the switch above
+   never reaches back and changes one of these. */
+.spk{display:inline-flex;align-items:center;border-radius:999px;padding:1px 6px;
+  font-size:10px;font-weight:700;line-height:1.6;white-space:nowrap;flex:none}
+.spk-on{color:#B8452C;background:#FBEDE9}
+.spk-off{color:#8A8175;background:#F1ECE2}
+
+.ms-signin {
+  background: #fbf7f0;
+  color: #1e1b16;
+  font-family: Inter, system-ui, sans-serif;
+  margin: 0;
+  padding: 4rem 1rem;
+}
+
+.ms-signin main {
+  max-width: 26rem;
+  padding: 2rem;
+  margin: 0 auto;
+  border: 1px solid #e7decf;
+  border-radius: 1rem;
+  background: white;
+}
+
+.ms-signin form {
+  display: grid;
+  gap: .75rem;
+}
+
+.ms-signin input, .ms-signin button {
+  font: inherit;
+  padding: .7rem;
+  border-radius: .5rem;
+  border: 1px solid #b7ada2;
+}
+
+.ms-signin button {
+  color: white;
+  background: #9c2b16;
+  cursor: pointer;
+}
+
+#signin-error {
+  color: #9c2b16;
+}
