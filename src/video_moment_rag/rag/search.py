@@ -26,7 +26,7 @@ from .. import config, db, llm, storage
 from ..config import BRANCH_TOP_K, FUSION_WINDOW_S, TOP_K
 from ..observability import branch_duration, branch_errors
 from . import agent, query_split, vector_store
-from .citations import _CITE_RE, _deeplink, _seconds, _validate_citations
+from .citations import _CITE_RE, _clip_url, _deeplink, _seconds, _validate_citations
 from .embeddings import embed_query, embed_text
 from .fusion import _fuse, _gate_ok
 
@@ -83,6 +83,12 @@ def _match_pct(w: dict) -> int:
     if oc:
         strengths.append(_norm(oc.get("score", 0.0),
                                config.OCR_CONFIDENCE_THRESHOLD, config.OCR_STRONG))
+    cp = w.get("caption")
+    if cp:
+        strengths.append(_norm(cp.get("score", 0.0),
+                               config.CAPTION_CONFIDENCE_THRESHOLD, config.CAPTION_STRONG))
+    if not strengths and w.get("structured_match"):
+        strengths.append(1.0)
     s = max(strengths) if strengths else 0.0
     BASE = 50   # a just-cleared moment reads ~50%, a clearly-strong one ~100%
     return int(round(BASE + s * (100 - BASE)))
@@ -105,7 +111,11 @@ def _rerank(question: str, windows: list[dict]) -> list[dict]:
 
     from . import rerank as reranker
     evidence = {
-        i: "\n".join(hit["text"] for hit in (w.get("text"), w.get("ocr")) if hit and hit.get("text"))
+        i: "\n".join(
+            hit["text"]
+            for hit in (w.get("text"), w.get("ocr"), w.get("caption"))
+            if hit and hit.get("text")
+        )
         for i, w in enumerate(windows)
     }
     cand = [i for i, text in evidence.items() if text]
@@ -166,7 +176,7 @@ def _prune(windows: list[dict], best_visual: float) -> list[dict]:
         return bool(fr) and fr.get("score", 0.0) >= vis_floor
 
     def text_ok(w: dict) -> bool:
-        if not w.get("text") and not w.get("ocr"):
+        if not w.get("text") and not w.get("ocr") and not w.get("caption"):
             return False
         return not floor or "rerank" not in w or w["rerank"] >= floor
 
@@ -180,69 +190,12 @@ def _noop_stage(stage: str, detail: str = "") -> None:
     label on screen is always what the server is actually busy with."""
 
 
-def retrieve(question: str, user_id: str, *, top_k: int | None = None,
-             video_id: str | None = None,
-             video_ids: list[str] | None = None,
-             include_samples: bool = True,
-             on_stage=_noop_stage) -> dict[str, Any]:
-    """Multimodal retrieve: query CLIP frames, transcript and OCR,
-    fuse by RRF into time windows, and return numbered moment-citations.
-
-    Returns citations, the strongest score from each branch, and candidate count. Raw scores
-    feed the confidence gate (RRF scores are too small to threshold on);
-    `candidates` is how many fused moments existed before pruning/trimming, so
-    an empty result can tell "nothing indexed" from "nothing good enough".
-    video_ids scopes the search to chosen videos (UI select/unselect);
-    include_samples keeps the shared sample corpus searchable from any workspace."""
-    k = top_k or TOP_K
-
-    on_stage("embedding")
-    scope = dict(top_k=BRANCH_TOP_K, video_id=video_id, video_ids=video_ids,
-                 include_samples=include_samples)
-
-    def visual() -> list[dict]:
-        with branch_duration.labels("visual").time():
-            return vector_store.search(embed_text(question), user_id, **scope)
-
-    def language(search_branch, branch: str, embedding) -> list[dict]:
-        with branch_duration.labels(branch).time():
-            return search_branch(embedding.result(), user_id, **scope)
-
-    on_stage("searching")
-    with ThreadPoolExecutor(max_workers=4) as executor:
-        visual_future = executor.submit(visual)
-        language_future = executor.submit(embed_query, question) if config.ENABLE_TRANSCRIPT or config.ENABLE_OCR else None
-        pending = {"visual": visual_future}
-        if config.ENABLE_TRANSCRIPT:
-            pending["transcript"] = executor.submit(language, vector_store.search_text, "transcript", language_future)
-        if config.ENABLE_OCR:
-            pending["ocr"] = executor.submit(language, vector_store.search_ocr, "ocr", language_future)
-        results: dict[str, list[dict]] = {}
-        errors: dict[str, Exception] = {}
-        for branch, future in pending.items():
-            try:
-                results[branch] = future.result()
-            except Exception as exc:
-                errors[branch] = exc
-                branch_errors.labels(branch).inc()
-                logger.warning("retrieval_branch_failed", extra={"branch": branch, "error_type": type(exc).__name__})
-        # Preserve the setup error when the visual branch fails and none of the
-        # available language branches can supply evidence.
-        if "visual" in errors and not any(results.values()):
-            raise errors["visual"]
-
-    vhits, thits, ohits = (results.get(branch, []) for branch in ("visual", "transcript", "ocr"))
-    best_visual = vhits[0]["score"] if vhits else 0.0
-    best_text = thits[0]["score"] if thits else 0.0
-    best_ocr = ohits[0]["score"] if ohits else 0.0
-    fused = _fuse(vhits, thits, ohits)
-    on_stage("ranking", f"{len(fused)} candidate moments")
-    windows = _prune(_rerank(question, fused), best_visual)[:k]
+def _format_citations(
+    windows: list[dict[str, Any]],
+    user_id: str,
+) -> list[dict[str, Any]]:
+    """Convert fused or chronologically grouped moment windows into API citations."""
     videos = db.videos_by_ids(sorted({w["video_id"] for w in windows}))
-
-    # A text-only moment has no matched frame; borrow the video's picture nearest
-    # its timestamp so the card isn't an empty "(no frame)" box (uploads have no
-    # YouTube thumbnail to fall back on). One frame-list scroll per video, cached.
     _frames: dict[tuple[str, str], list[tuple[int, int]]] = {}
 
     def _preview(owner: str, vid: str, ms: int) -> str | None:
@@ -255,20 +208,24 @@ def retrieve(question: str, user_id: str, *, top_k: int | None = None,
         idx = min(fts, key=lambda t: abs(t[1] - ms))[0]
         return _thumb_url(owner, vid, idx)
 
-    citations = []
+    citations: list[dict[str, Any]] = []
     for i, w in enumerate(windows, 1):
         vid = w["video_id"]
         meta = videos.get(vid)
-        fr, tx, ocr = w["frame"], w["text"], w["ocr"]
-        span = tx or ocr
-        # Anchor on the frame's exact timestamp when there is one (precise visual
-        # seek); otherwise the transcript chunk's start.
-        ms = int(fr["ms"]) if fr else int(w["t"] * 1000)
-        idx = int(fr["idx"]) if fr else None
-        # Frames and uploads live under the OWNING tenant's key prefix, which
-        # isn't the asker for a shared sample — take it from the hit's payload.
-        owner = w["owner"] or user_id
-        citations.append({
+        fr, tx, ocr, cap = w.get("frame"), w.get("text"), w.get("ocr"), w.get("caption")
+        span = tx or ocr or cap
+        ms = int(fr["ms"]) if fr and "ms" in fr else int(w["t"] * 1000)
+        idx = int(fr["idx"]) if fr and fr.get("idx") is not None else (
+            int(cap["idx"]) if cap and cap.get("idx") is not None else None
+        )
+        owner = w.get("owner") or user_id
+        t_start = round(
+            float(w.get("t_start", span.get("t_start", w["t"]) if span else ms / 1000.0)), 2
+        )
+        t_end = round(
+            float(w.get("t_end", span.get("t_end", t_start) if span else t_start)), 2
+        )
+        citation: dict[str, Any] = {
             "n": i,
             "video_id": vid,
             "owner": owner,
@@ -277,28 +234,483 @@ def retrieve(question: str, user_id: str, *, top_k: int | None = None,
             "source": (meta or {}).get("source"),
             "ms": ms,
             "timestamp": _seconds(ms),
-            # The matched span in seconds (a transcript chunk's extent; a frame
-            # is a point) — what CONTEXT_PAD_S pads around when the model reads.
-            "t_start": round(float(span.get("t_start", w["t"])) if span else ms / 1000.0, 2),
-            "t_end": round(float(span.get("t_end", span.get("t_start", w["t"])))
-                           if span else ms / 1000.0, 2),
+            "t_start": t_start,
+            "t_end": t_end,
             "idx": idx,
             "thumbnail": _thumb_url(owner, vid, idx) if idx is not None else None,
-            # Non-matched still shown for a text-only moment (kept separate from
-            # `thumbnail` so the UI still labels it "Matched on transcript").
             "preview": None if idx is not None else _preview(owner, vid, ms),
             "media_url": _media_url(meta, owner, vid),
+            "clip_url": _clip_url(vid, t_start, t_end),
             "deeplink": _deeplink(meta, vid, ms),
-            "score": round(w.get("blend", w["rrf"]), 4),
-            "match": _match_pct(w),   # 0-100 real match strength (what the UI shows)
+            "score": round(float(w.get("blend", w.get("rrf", 1.0))), 4),
+            "match": _match_pct(w),
             "transcript": (tx or {}).get("text"),
             "ocr_text": (ocr or {}).get("text"),
             "ocr_confidence": (ocr or {}).get("ocr_confidence"),
-            "speaker": (tx or {}).get("speaker"),   # who said it (diarized), if any
+            "speaker": (tx or {}).get("speaker"),
             "modalities": sorted(w["modalities"]),
-        })
-    return {"citations": citations, "best_visual": best_visual,
-            "best_text": best_text, "best_ocr": best_ocr, "candidates": len(fused)}
+        }
+        # Optional structured metadata fields (additive, backward-compatible)
+        if w.get("camera_id"):
+            citation["camera_id"] = w["camera_id"]
+        if w.get("entity_ids"):
+            citation["entity_ids"] = list(w["entity_ids"])
+        if w.get("objects"):
+            citation["objects"] = list(w["objects"])
+        if w.get("attributes"):
+            citation["attributes"] = list(w["attributes"])
+        if w.get("event_tags"):
+            citation["event_tags"] = list(w["event_tags"])
+        semantic_cap = w.get("semantic_caption") or (cap or {}).get("semantic_caption") or (cap or {}).get("text")
+        if semantic_cap:
+            citation["semantic_caption"] = semantic_cap
+        if w.get("temporal_relation"):
+            citation["temporal_relation"] = w["temporal_relation"]
+            citation["anchor_ms"] = w.get("anchor_ms")
+            citation["anchor_timestamp"] = _seconds(int(w["anchor_ms"])) if w.get("anchor_ms") is not None else None
+        citations.append(citation)
+    return citations
+
+
+def _collapse_chronological_intervals(
+    hits: list[dict[str, Any]],
+    *,
+    gap_s: float | None = None,
+) -> list[dict[str, Any]]:
+    """Collapse consecutive payload-matched frames in the same video into chronological intervals."""
+    max_gap = FUSION_WINDOW_S if gap_s is None else gap_s
+    ordered = sorted(
+        hits,
+        key=lambda h: (
+            str(h.get("camera_id") or ""),
+            str(h.get("video_id") or ""),
+            float(h.get("t_start", h.get("ms", 0) / 1000.0)),
+        ),
+    )
+    intervals: list[dict[str, Any]] = []
+    for h in ordered:
+        t0 = float(h.get("t_start", h.get("ms", 0) / 1000.0))
+        t1 = float(h.get("t_end", t0))
+        if (
+            intervals
+            and intervals[-1]["video_id"] == h["video_id"]
+            and intervals[-1].get("owner") == h.get("user_id")
+            and (t0 - intervals[-1]["t_end"]) <= max_gap
+        ):
+            cur = intervals[-1]
+            cur["t_end"] = max(cur["t_end"], t1)
+            for key in ("entity_ids", "objects", "attributes", "event_tags"):
+                for val in h.get(key) or []:
+                    if val not in cur.setdefault(key, []):
+                        cur[key].append(val)
+            if h.get("semantic_caption") and not cur.get("semantic_caption"):
+                cur["semantic_caption"] = h["semantic_caption"]
+            continue
+
+        win: dict[str, Any] = {
+            "video_id": h["video_id"],
+            "owner": h.get("user_id"),
+            "t": t0,
+            "t_start": t0,
+            "t_end": t1,
+            "rrf": 1.0,
+            "blend": 1.0,
+            "structured_match": True,
+            "modalities": {"frame", "metadata"},
+            "frame": h,
+            "text": None,
+            "ocr": None,
+            "caption": None,
+        }
+        for key in ("camera_id", "entity_ids", "objects", "attributes", "event_tags", "semantic_caption"):
+            if h.get(key):
+                win[key] = list(h[key]) if isinstance(h[key], list) else h[key]
+        intervals.append(win)
+    return intervals
+
+
+def _run_dense_branches(
+    query_text: str,
+    user_id: str,
+    *,
+    scope: dict[str, Any],
+    include_captions: bool = True,
+) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+    """Run CLIP visual, transcript, OCR, and optional semantic caption branches in parallel."""
+
+    def visual() -> list[dict]:
+        with branch_duration.labels("visual").time():
+            return vector_store.search(embed_text(query_text), user_id, **scope)
+
+    def language(search_branch, branch: str, embedding) -> list[dict]:
+        with branch_duration.labels(branch).time():
+            return search_branch(embedding.result(), user_id, **scope)
+
+    need_lang = config.ENABLE_TRANSCRIPT or config.ENABLE_OCR or include_captions
+    with ThreadPoolExecutor(max_workers=5) as executor:
+        visual_future = executor.submit(visual)
+        language_future = executor.submit(embed_query, query_text) if need_lang else None
+        pending = {"visual": visual_future}
+        if config.ENABLE_TRANSCRIPT:
+            pending["transcript"] = executor.submit(language, vector_store.search_text, "transcript", language_future)
+        if config.ENABLE_OCR:
+            pending["ocr"] = executor.submit(language, vector_store.search_ocr, "ocr", language_future)
+        if include_captions and language_future is not None:
+            pending["caption"] = executor.submit(language, vector_store.search_captions, "caption", language_future)
+
+        results: dict[str, list[dict]] = {}
+        errors: dict[str, Exception] = {}
+        for branch, future in pending.items():
+            try:
+                results[branch] = future.result()
+            except Exception as exc:
+                errors[branch] = exc
+                branch_errors.labels(branch).inc()
+                logger.warning("retrieval_branch_failed", extra={"branch": branch, "error_type": type(exc).__name__})
+        if "visual" in errors and not any(results.values()):
+            raise errors["visual"]
+
+    return (
+        results.get("visual", []),
+        results.get("transcript", []),
+        results.get("ocr", []),
+        results.get("caption", []),
+    )
+
+
+def _retrieve_entity(
+    parsed: query_split.StructuredQuery,
+    user_id: str,
+    *,
+    k: int,
+    video_id: str | None,
+    video_ids: list[str] | None,
+    include_samples: bool,
+    on_stage,
+) -> dict[str, Any]:
+    """Pattern (a): exact Qdrant entity_ids payload filter + chronological interval grouping."""
+    on_stage("searching", f"Filtering entity {', '.join(parsed.entity_ids)}")
+    hits = vector_store.scroll_moments(
+        user_id,
+        video_id=video_id,
+        video_ids=video_ids,
+        include_samples=include_samples,
+        camera_id=parsed.camera_id,
+        entity_ids=parsed.entity_ids,
+    )
+    intervals = _collapse_chronological_intervals(hits)
+    on_stage("ranking", f"{len(intervals)} chronological appearances")
+    citations = _format_citations(intervals[: max(k, len(intervals))], user_id)[:k]
+    return {
+        "citations": citations,
+        "best_visual": 1.0 if citations else 0.0,
+        "best_text": 0.0,
+        "best_ocr": 0.0,
+        "best_caption": 0.0,
+        "candidates": len(intervals),
+        "query_type": "entity",
+        "structured_matched": bool(citations),
+        "parsed_query": {
+            "query_type": parsed.query_type,
+            "entity_ids": parsed.entity_ids,
+            "camera_id": parsed.camera_id,
+        },
+    }
+
+
+def _retrieve_temporal(
+    parsed: query_split.StructuredQuery,
+    user_id: str,
+    *,
+    k: int,
+    video_id: str | None,
+    video_ids: list[str] | None,
+    include_samples: bool,
+    on_stage,
+) -> dict[str, Any]:
+    """Pattern (c): 2-stage event-anchored relative temporal retrieval (before/after + window)."""
+    anchor_q = parsed.anchor_query or parsed.raw_query
+    rel = parsed.temporal_relation or "after"
+    win_s = parsed.temporal_window_s if parsed.temporal_window_s is not None else config.TEMPORAL_WINDOW_S
+
+    on_stage("searching", f"Stage 1: locating anchor '{anchor_q}'")
+    base_scope = dict(
+        top_k=BRANCH_TOP_K,
+        video_id=video_id,
+        video_ids=video_ids,
+        include_samples=include_samples,
+        camera_id=parsed.camera_id,
+    )
+    av, at, ao, ac = _run_dense_branches(anchor_q, user_id, scope=base_scope, include_captions=True)
+
+    # Also check exact event_tags on anchor_query (e.g. "payment", "arrival", "alarm")
+    anchor_tags = query_split.extract_event_tags(anchor_q)
+    anchor_tag_hits = (
+        vector_store.scroll_moments(
+            user_id,
+            video_id=video_id,
+            video_ids=video_ids,
+            include_samples=include_samples,
+            camera_id=parsed.camera_id,
+            event_tags=anchor_tags,
+        )
+        if anchor_tags
+        else []
+    )
+    anchor_boost = set(anchor_tags) | set(query_split.parse_structured_query(anchor_q).attributes)
+    anchor_windows = _fuse(
+        av,
+        at,
+        ao,
+        caption_hits=ac + anchor_tag_hits,
+        metadata_boost_terms=anchor_boost or None,
+        fusion_window_s=min(FUSION_WINDOW_S, 6.0),
+    )
+    if not anchor_windows:
+        return {
+            "citations": [],
+            "best_visual": 0.0,
+            "best_text": 0.0,
+            "best_ocr": 0.0,
+            "best_caption": 0.0,
+            "candidates": 0,
+            "query_type": "temporal",
+            "structured_matched": False,
+        }
+
+    # Pick strongest anchor per video, discarding weak distractor videos whose anchor
+    # score is far below the top anchor (prevents unrelated videos from hijacking Stage 2).
+    top_anchor_rrf = float(anchor_windows[0]["rrf"]) if anchor_windows else 0.0
+    anchors_by_video: dict[str, tuple[float, float]] = {}
+    for w in anchor_windows:
+        vid = w["video_id"]
+        if vid in anchors_by_video:
+            continue
+        w_rrf = float(w["rrf"])
+        best_raw = max(
+            float((w.get(mod) or {}).get("score", 0.0))
+            for mod in ("frame", "text", "ocr", "caption")
+        )
+        has_meta = bool(w.get("metadata_match")) or (
+            bool(anchor_tags) and bool(set(anchor_tags) & set(w.get("event_tags") or []))
+        )
+        if not has_meta and best_raw < 0.20:
+            continue
+        if top_anchor_rrf > 0 and w_rrf < 0.65 * top_anchor_rrf and len(anchors_by_video) >= 1:
+            continue
+        anchors_by_video[vid] = (float(w["t"]), w_rrf)
+        if len(anchors_by_video) >= 3:
+            break
+    if not anchors_by_video and anchor_windows:
+        w0 = anchor_windows[0]
+        anchors_by_video[w0["video_id"]] = (float(w0["t"]), float(w0["rrf"]))
+
+    on_stage("ranking", f"Stage 2: retrieving moments {rel} anchor (window={win_s:.0f}s)")
+    stage2_windows: list[dict[str, Any]] = []
+    best_v = best_t = best_o = best_c = 0.0
+
+    for vid, (t_anchor, anchor_rrf) in anchors_by_video.items():
+        anchor_weight = (anchor_rrf / top_anchor_rrf) if top_anchor_rrf > 0 else 1.0
+        if rel == "after":
+            t_min = t_anchor + 0.1
+            t_max = t_anchor + win_s
+        else:
+            t_min = max(0.0, t_anchor - win_s)
+            t_max = max(0.0, t_anchor - 0.1)
+            if t_max <= t_min and t_anchor <= 0.1:
+                continue
+
+        if parsed.target_query:
+            target_scope = dict(
+                top_k=BRANCH_TOP_K,
+                video_id=vid,
+                video_ids=None,
+                include_samples=include_samples,
+                camera_id=parsed.camera_id,
+                entity_ids=parsed.entity_ids or None,
+                t_min=t_min,
+                t_max=t_max,
+            )
+            tv, tt, to, tc = _run_dense_branches(parsed.target_query, user_id, scope=target_scope, include_captions=True)
+            best_v = max(best_v, tv[0]["score"] if tv else 0.0)
+            best_t = max(best_t, tt[0]["score"] if tt else 0.0)
+            best_o = max(best_o, to[0]["score"] if to else 0.0)
+            best_c = max(best_c, tc[0]["score"] if tc else 0.0)
+            target_parsed = query_split.parse_structured_query(parsed.target_query)
+            boost_terms = set(target_parsed.attributes) | set(target_parsed.objects) | set(target_parsed.event_tags)
+            fused = _fuse(
+                tv,
+                tt,
+                to,
+                caption_hits=tc,
+                metadata_boost_terms=boost_terms or None,
+                fusion_window_s=min(FUSION_WINDOW_S, 6.0),
+            )
+            for w in fused:
+                w["rrf"] *= anchor_weight
+                w["temporal_relation"] = rel
+                w["anchor_ms"] = int(round(t_anchor * 1000))
+                w["structured_match"] = True
+                stage2_windows.append(w)
+        else:
+            # Generic "events after/before <anchor>" -> fetch moments in the relative window ordered by proximity
+            scrolled = vector_store.scroll_moments(
+                user_id,
+                video_id=vid,
+                include_samples=include_samples,
+                camera_id=parsed.camera_id,
+                entity_ids=parsed.entity_ids or None,
+                t_min=t_min,
+                t_max=t_max,
+            )
+            if rel == "before":
+                scrolled.sort(key=lambda h: float(h.get("t_start", h.get("ms", 0) / 1000.0)), reverse=True)
+            for idx_rank, h in enumerate(scrolled):
+                t_val = float(h.get("t_start", h.get("ms", 0) / 1000.0))
+                dist = abs(t_val - t_anchor)
+                prox_score = anchor_weight * (1.0 / (1.0 + dist / max(1.0, win_s)))
+                win: dict[str, Any] = {
+                    "video_id": h["video_id"],
+                    "owner": h.get("user_id"),
+                    "t": t_val,
+                    "t_start": t_val,
+                    "t_end": float(h.get("t_end", t_val)),
+                    "rrf": prox_score,
+                    "blend": prox_score,
+                    "structured_match": True,
+                    "temporal_relation": rel,
+                    "anchor_ms": int(round(t_anchor * 1000)),
+                    "modalities": {"frame", "temporal"},
+                    "frame": h,
+                    "text": None,
+                    "ocr": None,
+                    "caption": None,
+                }
+                for key in ("camera_id", "entity_ids", "objects", "attributes", "event_tags", "semantic_caption"):
+                    if h.get(key):
+                        win[key] = list(h[key]) if isinstance(h[key], list) else h[key]
+                stage2_windows.append(win)
+                best_v = max(best_v, prox_score if idx_rank == 0 else best_v)
+
+    stage2_windows.sort(key=lambda w: float(w.get("blend", w.get("rrf", 0.0))), reverse=True)
+
+    citations = _format_citations(stage2_windows[:k], user_id)
+    return {
+        "citations": citations,
+        "best_visual": max(best_v, 1.0 if citations else 0.0),
+        "best_text": best_t,
+        "best_ocr": best_o,
+        "best_caption": best_c,
+        "candidates": len(stage2_windows),
+        "query_type": "temporal",
+        "structured_matched": bool(citations),
+        "anchor_timestamps": {vid: round(t, 2) for vid, (t, _) in anchors_by_video.items()},
+        "temporal_relation": rel,
+        "temporal_window_s": win_s,
+    }
+
+
+def retrieve(question: str, user_id: str, *, top_k: int | None = None,
+             video_id: str | None = None,
+             video_ids: list[str] | None = None,
+             include_samples: bool = True,
+             on_stage=_noop_stage) -> dict[str, Any]:
+    """Hybrid Multimodal retrieve supporting:
+      - Entity/Identity queries (exact Qdrant entity_ids filter + chronological ordering)
+      - Event-anchored relative temporal queries (2-stage anchor -> before/after window)
+      - Object/Attribute + Semantic queries (CLIP + Transcript + OCR + Caption RRF + metadata boost)
+      - Standard 3-branch semantic queries (exact existing behavior preserved)
+    """
+    k = top_k or TOP_K
+    parsed = query_split.parse_structured_query(question)
+
+    if parsed.query_type == "entity":
+        return _retrieve_entity(
+            parsed, user_id, k=k, video_id=video_id, video_ids=video_ids,
+            include_samples=include_samples, on_stage=on_stage,
+        )
+
+    if parsed.query_type == "temporal":
+        return _retrieve_temporal(
+            parsed, user_id, k=k, video_id=video_id, video_ids=video_ids,
+            include_samples=include_samples, on_stage=on_stage,
+        )
+
+    on_stage("embedding")
+    scope = dict(
+        top_k=BRANCH_TOP_K,
+        video_id=video_id,
+        video_ids=video_ids,
+        include_samples=include_samples,
+        camera_id=parsed.camera_id,
+    )
+
+    on_stage("searching")
+    vhits, thits, ohits, chits = _run_dense_branches(
+        question, user_id, scope=scope, include_captions=True,
+    )
+
+    # For object/attribute queries, also pull exact structured payload hits (attributes/objects)
+    # so fine-grained visual attributes indexed by VLM/detectors get guaranteed recall & RRF boost.
+    boost_terms: set[str] | None = None
+    structured_hits: list[dict] = []
+    if parsed.query_type == "attribute_semantic":
+        boost_terms = set(parsed.attributes) | set(parsed.objects) | set(parsed.event_tags)
+        if parsed.attributes:
+            structured_hits = vector_store.scroll_moments(
+                user_id,
+                video_id=video_id,
+                video_ids=video_ids,
+                include_samples=include_samples,
+                camera_id=parsed.camera_id,
+                attributes=parsed.attributes,
+                limit=BRANCH_TOP_K,
+            )
+        if not structured_hits and parsed.objects:
+            structured_hits = vector_store.scroll_moments(
+                user_id,
+                video_id=video_id,
+                video_ids=video_ids,
+                include_samples=include_samples,
+                camera_id=parsed.camera_id,
+                objects=parsed.objects,
+                limit=BRANCH_TOP_K,
+            )
+
+    best_visual = vhits[0]["score"] if vhits else 0.0
+    best_text = thits[0]["score"] if thits else 0.0
+    best_ocr = ohits[0]["score"] if ohits else 0.0
+    best_caption = chits[0]["score"] if chits else 0.0
+
+    # Combine dense caption hits with exact structured attribute hits (preserving dense order first)
+    combined_caption_hits = list(chits)
+    seen_cap_keys = {(h.get("video_id"), h.get("ms")) for h in combined_caption_hits}
+    for sh in structured_hits:
+        key = (sh.get("video_id"), sh.get("ms"))
+        if key not in seen_cap_keys:
+            seen_cap_keys.add(key)
+            combined_caption_hits.append(sh)
+
+    fused = _fuse(
+        vhits,
+        thits,
+        ohits,
+        caption_hits=combined_caption_hits or None,
+        metadata_boost_terms=boost_terms,
+    )
+    on_stage("ranking", f"{len(fused)} candidate moments")
+    windows = _prune(_rerank(question, fused), best_visual)[:k]
+    citations = _format_citations(windows, user_id)
+    return {
+        "citations": citations,
+        "best_visual": best_visual,
+        "best_text": best_text,
+        "best_ocr": best_ocr,
+        "best_caption": best_caption,
+        "candidates": len(fused),
+        "query_type": parsed.query_type,
+        "structured_matched": bool(structured_hits),
+    }
 
 
 def _fallback_answer(citations: list[dict[str, Any]]) -> str:

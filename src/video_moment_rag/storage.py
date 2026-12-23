@@ -68,6 +68,16 @@ def transcript_key(user_id: str, video_id: str) -> str:
     return f"{video_prefix(user_id, video_id)}transcript.json"
 
 
+def metadata_key(user_id: str, video_id: str) -> str:
+    """Structured track/event/caption metadata JSON attached to a video."""
+    return f"{video_prefix(user_id, video_id)}metadata.json"
+
+
+def clip_key(user_id: str, video_id: str, start_ms: int, end_ms: int) -> str:
+    """Cached extracted supporting MP4 clip for a grounded timestamp interval."""
+    return f"{video_prefix(user_id, video_id)}clips/{int(start_ms)}_{int(end_ms)}.mp4"
+
+
 def _s3():
     global _client
     if _client is None:

@@ -25,13 +25,19 @@ from pathlib import Path
 
 from prefect import flow, task
 
-from .. import db, storage
-from ..config import CLIP_BATCH, EMBED_VERSION, ENABLE_OCR
+from .. import config, db, llm, storage
+from ..config import CLIP_BATCH, EMBED_VERSION, ENABLE_OCR, TEXT_EMBED_VERSION
 from ..rag import vector_store
-from ..rag.embeddings import embed_jpegs
+from ..rag.embeddings import embed_docs, embed_jpegs
 from . import fetch as fetch_mod
 from .dedup import dedup
 from .frames import Frame, sample
+from .metadata import (
+    align_metadata_to_frames,
+    caption_frames_vlm,
+    load_stored_metadata,
+    merge_frame_metadata,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -108,28 +114,81 @@ def t_sample(video_id: str, user_id: str, path: str) -> tuple[list[Frame], list[
 
 
 @task(name="embed-index", retries=2, retry_delay_seconds=60)
-def t_embed_index(video_id: str, user_id: str, frames: list[Frame]) -> int:
-    """Batched CLIP embeddings -> idempotent multi-tenant Qdrant upsert."""
+def t_embed_index(video_id: str, user_id: str, frames: list[Frame],
+                  metadata: dict | list | None = None) -> int:
+    """Batched CLIP embeddings + optional structured metadata/VLM captions -> Qdrant upsert."""
     db.set_status(video_id, "embedding", progress=0.0)
     vector_store.ensure_collection()
     vector_store.delete_video(user_id, video_id)  # drop stale points from prior runs
 
+    raw_meta = metadata if metadata is not None else load_stored_metadata(user_id, video_id)
+    aligned_meta = align_metadata_to_frames(frames, raw_meta)
+    vlm_meta = caption_frames_vlm(frames, llm.env_config(), enabled=config.ENABLE_VLM_CAPTION)
+    frame_meta = [merge_frame_metadata(a, v) for a, v in zip(aligned_meta, vlm_meta, strict=True)]
+
+    caption_rows: list[tuple[int, Frame, dict]] = []
     total = 0
     for start in range(0, len(frames), CLIP_BATCH):
         batch = frames[start:start + CLIP_BATCH]
+        meta_batch = frame_meta[start:start + CLIP_BATCH]
         vectors = embed_jpegs([f.jpeg for f in batch])
+        payloads = []
+        for i, (f, m) in enumerate(zip(batch, meta_batch, strict=True)):
+            t_sec = round(f.ms / 1000.0, 2)
+            payload = {
+                "user_id": user_id,
+                "video_id": video_id,
+                "ms": f.ms,
+                "idx": start + i,
+                "modality": "frame",
+                "t_start": t_sec,
+                "t_end": t_sec,
+                "embed_version": EMBED_VERSION,
+                **m,
+            }
+            payloads.append(payload)
+            if m.get("semantic_caption") or m.get("attributes") or m.get("event_tags"):
+                caption_rows.append((start + i, f, m))
         vector_store.upsert_frames(
             user_id, video_id,
             ids=range(start, start + len(batch)),
             vectors=vectors,
-            payloads=[{"user_id": user_id, "video_id": video_id, "ms": f.ms,
-                       "idx": start + i, "modality": "frame",
-                       "t_start": f.ms / 1000.0, "t_end": f.ms / 1000.0,
-                       "embed_version": EMBED_VERSION}
-                      for i, f in enumerate(batch)],
+            payloads=payloads,
         )
         total += len(batch)
         db.set_progress(video_id, total / len(frames))
+
+    if caption_rows:
+        try:
+            vector_store.ensure_caption_collection()
+            cap_texts = [
+                " ".join(
+                    part for part in (
+                        m.get("semantic_caption") or "",
+                        " ".join(m.get("objects") or []),
+                        " ".join(m.get("attributes") or []),
+                        " ".join(m.get("event_tags") or []),
+                    )
+                    if part
+                ).strip()
+                for _, _, m in caption_rows
+            ]
+            cap_vecs = embed_docs(cap_texts)
+            cap_payloads = [
+                {
+                    "idx": idx,
+                    "ms": f.ms,
+                    "t_start": round(f.ms / 1000.0, 2),
+                    "t_end": round(f.ms / 1000.0, 2),
+                    "text": cap_text,
+                    "embed_version": TEXT_EMBED_VERSION,
+                    **m,
+                }
+                for (idx, f, m), cap_text in zip(caption_rows, cap_texts, strict=True)
+            ]
+            vector_store.upsert_captions(user_id, video_id, cap_vecs, cap_payloads)
+        except Exception:
+            logger.exception("caption_index_failed", extra={"video_id": video_id})
     return total
 
 

@@ -513,6 +513,20 @@ OCR_TESSERACT_LANG = os.getenv("OCR_TESSERACT_LANG", "eng").strip()
 ENABLE_AGENTIC_QUERY = _envbool("ENABLE_AGENTIC_QUERY", False)
 OCR_CONFIDENCE_THRESHOLD = _float("OCR_CONFIDENCE_THRESHOLD", 0.45)
 OCR_STRONG = _float("OCR_STRONG", 0.75)
+
+# --- Structured metadata, VLM frame captions & clip grounding ----------------
+# Optional VLM-generated semantic captions per sampled moment (off by default to
+# avoid extra VLM cost during ingest; enable via ENABLE_VLM_CAPTION=true).
+ENABLE_VLM_CAPTION = _envbool("ENABLE_VLM_CAPTION", False)
+CAPTION_COLLECTION = os.getenv("CAPTION_COLLECTION", "moments_captions").strip() or "moments_captions"
+CAPTION_CONFIDENCE_THRESHOLD = _float("CAPTION_CONFIDENCE_THRESHOLD", 0.45)
+CAPTION_STRONG = _float("CAPTION_STRONG", 0.75)
+# Default relative temporal window (seconds) for "before/after <anchor>" queries
+TEMPORAL_WINDOW_S = _float("TEMPORAL_WINDOW_S", 60.0)
+# Supporting video clip grounding endpoint safety limits
+MAX_CLIP_DURATION_S = _float("MAX_CLIP_DURATION_S", 30.0)
+CLIP_DEFAULT_PAD_S = _float("CLIP_DEFAULT_PAD_S", 3.0)
+CLIP_FFMPEG_TIMEOUT_S = _int("CLIP_FFMPEG_TIMEOUT_S", 30)
 # Raw visual score at which a frame counts as a STRONG match. The reranker weights
 # a frame-only moment between CONFIDENCE_THRESHOLD (weak, ~0) and this (strong, 1),
 # so a talking-head frame that barely cleared the gate can't outrank a clearly-

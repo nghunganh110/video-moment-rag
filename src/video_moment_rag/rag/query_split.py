@@ -1,21 +1,22 @@
-"""Multi-part questions: decide whether to split, and into what.
+"""Multi-part question splitting & deterministic structured/temporal query parsing.
 
-"What figures does Cleo cite about friendship, and how does Mark respond?" is
-two retrievals, not one: a single embedding of the whole sentence lands between
-the two topics and finds neither well. One small LLM call — the same model and
-key that write the answers — returns the self-contained sub-questions;
-src/rag/search.py retrieves each in parallel and answers the ORIGINAL question
-once from all of them.
-
-Fail-safe by construction: any error, timeout or unparseable reply returns
-[question] — the plain single-retrieval path — and is logged, never raised.
+Supports:
+1. `parse_structured_query(question)` — fast deterministic parser detecting:
+   - Entity/Identity queries (e.g., "all appearances of person #102", "track G-000001")
+   - Event-anchored relative temporal queries (e.g., "events after the payment",
+     "what happened before the red car arrived", "within 20 seconds after alarm")
+   - Object/Attribute + Semantic queries (e.g., "the person carrying a red bag")
+   - Standard semantic queries (unchanged 3-branch retrieval)
+2. `split(question, cfg)` — existing LLM-based multi-part question splitter.
 """
 from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass, field
 
 from .. import config, llm
+from ..ingest.metadata import normalize_entity_id, normalize_token
 
 _SYSTEM = (
     "You prepare a user's question about video content for search.\n"
@@ -59,15 +60,170 @@ _EXAMPLES = (
     "commentators judge the decision?\"]}"
 )
 
-_JSON = re.compile(r"\{.*\}", re.S)
+_JSON = re.compile(r"\{.*\}", re.DOTALL)
 
-# A question with none of these can't be asking two things, so it skips the LLM
-# call entirely — "Show me a diagram", "What is this video about?" pay nothing.
-# Deliberately loose (a comma or an "and" is enough to ask the model); its job is
-# to skip the obvious singles, never to decide a split itself.
 _MULTI_SIGNAL = re.compile(
     r"\b(and|or|both|each|versus|vs|compare\w*|differen\w*|respectively)\b|[,;]|\?.*\S.*\?",
-    re.I | re.S)
+    re.IGNORECASE | re.DOTALL,
+)
+
+# ── Deterministic Hybrid Structured & Relative Temporal Parser ────────────────
+
+_ENTITY_PATTERNS = (
+    re.compile(r"\b(person|pedestrian|subject)\s*(?:#|id\s*[:#]?\s*|number\s*)?(\d+)\b", re.IGNORECASE),
+    re.compile(r"\b(vehicle|car|truck|bus|van)\s*(?:#|id\s*[:#]?\s*|number\s*)?(\d+)\b", re.IGNORECASE),
+    re.compile(r"\b(entity|track)\s*(?:#|id\s*[:#]?\s*|number\s*)?(\d+)\b", re.IGNORECASE),
+    re.compile(r"\b((?:person|vehicle|entity|track|car|truck|subject)_\d+)\b", re.IGNORECASE),
+    re.compile(r"\b(G-\d{3,8})\b", re.IGNORECASE),
+)
+
+_CAMERA_RE = re.compile(
+    r"\b(?:(?:on|in|from|at)\s+)?(?:camera|cam)(?:[_\-\s]+)(\w[\w-]*)\b",
+    re.IGNORECASE,
+)
+
+_TEMPORAL_RE = re.compile(
+    r"^(?P<prefix>.*?)"
+    r"(?:\bwithin\s+(?P<win>\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds?)\s+)?"
+    r"\b(?P<rel>after|before)\b\s+"
+    r"(?P<anchor>.+?)[?.!]*$",
+    re.IGNORECASE,
+)
+
+_AUDIO_QUOTE_PREFIX_RE = re.compile(r"^when is this mentioned in the audio\b", re.IGNORECASE)
+
+_GENERIC_TEMPORAL_PREFIX_RE = re.compile(
+    r"^(?:show(?:\s+me)?|find|list|get|what(?:\s+are\s+the|\s+happened|\s+occurred|\s+events?)?|"
+    r"all|any|the)?\s*(?:events?|moments?|clips?|scenes?|activity|activities|things?|everything|anything)?\s*$",
+    re.IGNORECASE,
+)
+
+_COLOR_OBJECT_RE = re.compile(
+    r"\b(red|blue|green|yellow|orange|purple|black|white|silver|gray|grey|brown|pink)\s+"
+    r"(bag|backpack|suitcase|handbag|box|package|jacket|shirt|coat|hat|helmet|vest|"
+    r"car|truck|bus|van|sedan|suv|bicycle|bike|motorcycle|scooter|umbrella|barrier)\b",
+    re.IGNORECASE,
+)
+
+_STANDALONE_OBJECTS_RE = re.compile(
+    r"\b(backpack|suitcase|handbag|briefcase|helmet|vest|umbrella|stroller|cart|"
+    r"package|parcel|box|ladder|laptop|badge|wallet|receipt|card)\b",
+    re.IGNORECASE,
+)
+
+_EVENT_TAG_MAP: dict[str, tuple[str, ...]] = {
+    "payment": ("payment", "paid", "paying", "checkout", "cashier", "register", "pos"),
+    "arrival": ("arrived", "arrival", "arriving", "pulls up", "pulled up"),
+    "departure": ("departed", "departure", "left", "leaving", "exited", "exit"),
+    "entry": ("entered", "entering", "entry", "walked in", "arrived at entrance"),
+    "alarm": ("alarm", "alert", "siren", "warning light"),
+    "handoff": ("handoff", "handed", "exchange", "passed bag", "picked up"),
+    "delivery": ("delivery", "delivered", "drop off", "unloading"),
+}
+
+
+@dataclass
+class StructuredQuery:
+    """Structured interpretation of a user's video-RAG query."""
+
+    query_type: str = "semantic"  # "entity" | "temporal" | "attribute_semantic" | "semantic"
+    raw_query: str = ""
+    entity_ids: list[str] = field(default_factory=list)
+    camera_id: str | None = None
+    objects: list[str] = field(default_factory=list)
+    attributes: list[str] = field(default_factory=list)
+    event_tags: list[str] = field(default_factory=list)
+    temporal_relation: str | None = None  # "after" | "before"
+    anchor_query: str | None = None
+    target_query: str | None = None
+    temporal_window_s: float | None = None
+    chronological: bool = False
+
+
+def extract_event_tags(text: str) -> list[str]:
+    lower = text.lower()
+    tags: list[str] = []
+    for canonical, keywords in _EVENT_TAG_MAP.items():
+        if any(re.search(rf"\b{re.escape(kw)}\b", lower) for kw in keywords):
+            tags.append(canonical)
+    return tags
+
+
+def parse_structured_query(question: str) -> StructuredQuery:
+    """Parse identity, object/attribute, camera, and relative temporal intent deterministically."""
+    text = " ".join((question or "").strip().split())
+    sq = StructuredQuery(raw_query=text)
+    if not text:
+        return sq
+
+    # 1. Extract canonical entity IDs (e.g. "person #102" -> "person_102", "G-000001" -> "g-000001")
+    entities: list[str] = []
+    for pat in _ENTITY_PATTERNS:
+        for match in pat.finditer(text):
+            if len(match.groups()) == 2:
+                cand = normalize_entity_id(f"{match.group(1)}_{match.group(2)}")
+            else:
+                cand = normalize_entity_id(match.group(1))
+            if cand and cand not in entities:
+                entities.append(cand)
+    sq.entity_ids = entities
+
+    # 2. Extract optional camera scope (e.g. "cam_north", "camera 2")
+    cam_match = _CAMERA_RE.search(text)
+    if cam_match:
+        token = cam_match.group(1).lower()
+        if token not in {"angle", "view", "feed", "footage", "streams", "stream", "cameras"}:
+            sq.camera_id = normalize_token(f"cam_{token}" if not token.startswith("cam") else token)
+
+    # 3. Extract object/attribute cues (e.g. "red bag", "yellow helmet", "backpack")
+    attrs: list[str] = []
+    objs: list[str] = []
+    for m in _COLOR_OBJECT_RE.finditer(text):
+        color = m.group(1).lower()
+        obj = m.group(2).lower()
+        phrase = f"{color} {obj}"
+        if phrase not in attrs:
+            attrs.append(phrase)
+        if obj not in objs:
+            objs.append(obj)
+    for m in _STANDALONE_OBJECTS_RE.finditer(text):
+        obj = m.group(1).lower()
+        if obj not in objs:
+            objs.append(obj)
+        if obj not in attrs:
+            attrs.append(obj)
+    sq.attributes = attrs
+    sq.objects = objs
+    sq.event_tags = extract_event_tags(text)
+
+    # 4. Detect event-anchored relative temporal queries ("events after the payment",
+    #    "what happened before the red car arrived", "within 20s after the alarm")
+    if not _AUDIO_QUOTE_PREFIX_RE.match(text):
+        tm = _TEMPORAL_RE.match(text)
+        if tm:
+            prefix = tm.group("prefix").strip(" ,:-")
+            rel = tm.group("rel").lower()
+            anchor = tm.group("anchor").strip(" ,:-")
+            win = float(tm.group("win")) if tm.group("win") else None
+            # Require a meaningful anchor phrase (avoid false positives on short dangling prepositions)
+            if len(anchor.split()) >= 1 and len(anchor) >= 3:
+                sq.temporal_relation = rel
+                sq.anchor_query = anchor
+                sq.temporal_window_s = win
+                if prefix and not _GENERIC_TEMPORAL_PREFIX_RE.match(prefix):
+                    sq.target_query = prefix
+                sq.query_type = "temporal"
+                return sq
+
+    # 5. Classify query pattern
+    if sq.entity_ids:
+        sq.query_type = "entity"
+        sq.chronological = True
+    elif sq.attributes or sq.objects or sq.camera_id:
+        sq.query_type = "attribute_semantic"
+    else:
+        sq.query_type = "semantic"
+    return sq
 
 
 def _maybe_multi(question: str) -> bool:
@@ -93,8 +249,6 @@ def _parse(raw: str, question: str, max_parts: int) -> list[str]:
             continue
         p = " ".join(p.split())
         key = p.lower().rstrip("?. ")
-        # Empty, duplicate, or a "part" far longer than the whole question (the
-        # model padded rather than split) all fail closed.
         if not key or key in seen or len(p) > 2 * len(question) + 40:
             continue
         seen.add(key)
@@ -113,7 +267,7 @@ def split(question: str, cfg: llm.LLMConfig | None) -> list[str]:
         user = f"{_EXAMPLES}\n\nAt most {max_parts} parts.\nQ: {question}"
         raw = llm.complete(cfg, _SYSTEM, user, max_tokens=1500)
         parts = _parse(raw, question, max_parts)
-    except Exception as exc:                 # never let the helper sink an answer
+    except Exception as exc:  # noqa: BLE001
         print(f"[split] skipped ({type(exc).__name__}: {exc})")
         return [question]
     if len(parts) > 1:

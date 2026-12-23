@@ -27,6 +27,7 @@ from qdrant_client import QdrantClient
 from qdrant_client.http import models as qm
 
 from ..config import (
+    CAPTION_COLLECTION,
     DEFAULT_USER_ID,
     QDRANT_API_KEY,
     IMAGE_COLLECTION,
@@ -61,17 +62,56 @@ def point_id(video_id: str, frame_idx: int) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{video_id}:{frame_idx}"))
 
 
+def _structured_conditions(
+    *,
+    camera_id: str | None = None,
+    entity_ids: list[str] | None = None,
+    objects: list[str] | None = None,
+    attributes: list[str] | None = None,
+    event_tags: list[str] | None = None,
+    t_min: float | None = None,
+    t_max: float | None = None,
+) -> list[qm.FieldCondition]:
+    conds: list[qm.FieldCondition] = []
+    if camera_id:
+        conds.append(qm.FieldCondition(key="camera_id", match=qm.MatchValue(value=camera_id)))
+    if entity_ids:
+        conds.append(qm.FieldCondition(key="entity_ids", match=qm.MatchAny(any=entity_ids)))
+    if objects:
+        conds.append(qm.FieldCondition(key="objects", match=qm.MatchAny(any=objects)))
+    if attributes:
+        conds.append(qm.FieldCondition(key="attributes", match=qm.MatchAny(any=attributes)))
+    if event_tags:
+        conds.append(qm.FieldCondition(key="event_tags", match=qm.MatchAny(any=event_tags)))
+    if t_min is not None or t_max is not None:
+        conds.append(qm.FieldCondition(key="t_start", range=qm.Range(gte=t_min, lte=t_max)))
+    return conds
+
+
 def _user_filter(user_id: str, video_id: str | None = None,
                  video_ids: list[str] | None = None,
-                 include_samples: bool = False) -> qm.Filter:
-    """Tenant scope for a search/delete, optionally widened to the shared samples.
-
-    include_samples yields `(mine) OR (the sample corpus)` — exactly the sample
-    corpus owned by the default tenant, never anything else that tenant
-    owns. Written as two nested must-groups under `should` so the sample branch
-    can't be satisfied by a user_id match alone: guessing another workspace's
-    video id still matches nothing.
+                 include_samples: bool = False,
+                 *,
+                 camera_id: str | None = None,
+                 entity_ids: list[str] | None = None,
+                 objects: list[str] | None = None,
+                 attributes: list[str] | None = None,
+                 event_tags: list[str] | None = None,
+                 t_min: float | None = None,
+                 t_max: float | None = None) -> qm.Filter:
+    """Tenant scope for a search/delete, optionally widened to the shared samples
+    and intersected with structured metadata / temporal range predicates.
     """
+    extra = _structured_conditions(
+        camera_id=camera_id,
+        entity_ids=entity_ids,
+        objects=objects,
+        attributes=attributes,
+        event_tags=event_tags,
+        t_min=t_min,
+        t_max=t_max,
+    )
+
     def scope() -> list[qm.FieldCondition]:
         if video_id:  # single-video scope (kept for /transcript-style calls)
             return [qm.FieldCondition(key="video_id", match=qm.MatchValue(value=video_id))]
@@ -79,7 +119,7 @@ def _user_filter(user_id: str, video_id: str | None = None,
             return [qm.FieldCondition(key="video_id", match=qm.MatchAny(any=video_ids))]
         return []
 
-    mine = [qm.FieldCondition(key="user_id", match=qm.MatchValue(value=user_id))] + scope()
+    mine = [qm.FieldCondition(key="user_id", match=qm.MatchValue(value=user_id))] + scope() + extra
     # The default tenant OWNS the samples, so its plain filter already covers them.
     if not include_samples or user_id == DEFAULT_USER_ID:
         return qm.Filter(must=mine)
@@ -97,7 +137,7 @@ def _user_filter(user_id: str, video_id: str | None = None,
         qm.Filter(must=[
             qm.FieldCondition(key="user_id", match=qm.MatchValue(value=DEFAULT_USER_ID)),
             qm.FieldCondition(key="video_id", match=qm.MatchAny(any=shared)),
-        ]),
+        ] + extra),
     ])
 
 
@@ -158,9 +198,15 @@ def _ensure(collection: str, dim: int) -> None:
                                    field_schema=qm.PayloadSchemaType.KEYWORD)
         except Exception:
             pass
+    for field_name in ("video_id", "camera_id", "entity_ids", "objects", "attributes", "event_tags"):
+        try:
+            c.create_payload_index(collection_name=collection, field_name=field_name,
+                                   field_schema=qm.PayloadSchemaType.KEYWORD)
+        except Exception:
+            pass
     try:
-        c.create_payload_index(collection_name=collection, field_name="video_id",
-                               field_schema=qm.PayloadSchemaType.KEYWORD)
+        c.create_payload_index(collection_name=collection, field_name="t_start",
+                               field_schema=qm.PayloadSchemaType.FLOAT)
     except Exception:
         pass
 
@@ -177,6 +223,26 @@ def ensure_text_collection() -> None:
 
 def ensure_ocr_collection() -> None:
     _ensure(OCR_COLLECTION, text_dim())
+
+
+def ensure_caption_collection() -> None:
+    """Semantic VLM/metadata caption collection — dimension comes from TEXT_EMBED_PROVIDER."""
+    _ensure(CAPTION_COLLECTION, text_dim())
+
+
+def upsert_captions(user_id: str, video_id: str, vectors: np.ndarray,
+                    payloads: list[dict[str, Any]]) -> None:
+    """Upsert semantic moment captions (VLM or structured event captions) into CAPTION_COLLECTION."""
+    points = [
+        qm.PointStruct(
+            id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{user_id}:{video_id}:caption:{i}")),
+            vector=vec.tolist(),
+            payload={**payload, "user_id": user_id, "video_id": video_id, "modality": "caption"},
+        )
+        for i, (vec, payload) in enumerate(zip(vectors, payloads, strict=True))
+    ]
+    if points:
+        client().upsert(collection_name=CAPTION_COLLECTION, points=points, wait=True)
 
 
 def upsert_ocr(user_id: str, video_id: str, vectors: np.ndarray,
@@ -206,13 +272,24 @@ def upsert_frames(user_id: str, video_id: str, ids: Iterable[int],
 def search(vector: np.ndarray, user_id: str, *, top_k: int,
            video_id: str | None = None,
            video_ids: list[str] | None = None,
-           include_samples: bool = False) -> list[dict[str, Any]]:
+           include_samples: bool = False,
+           camera_id: str | None = None,
+           entity_ids: list[str] | None = None,
+           objects: list[str] | None = None,
+           attributes: list[str] | None = None,
+           event_tags: list[str] | None = None,
+           t_min: float | None = None,
+           t_max: float | None = None) -> list[dict[str, Any]]:
     try:
         hits = client().query_points(
             collection_name=IMAGE_COLLECTION,
             query=vector.tolist(),
             limit=top_k,
-            query_filter=_user_filter(user_id, video_id, video_ids, include_samples),
+            query_filter=_user_filter(
+                user_id, video_id, video_ids, include_samples,
+                camera_id=camera_id, entity_ids=entity_ids, objects=objects,
+                attributes=attributes, event_tags=event_tags, t_min=t_min, t_max=t_max,
+            ),
             with_payload=True,
             search_params=qm.SearchParams(
                 # Quantized search is lossy; rescore re-reads the full-precision
@@ -230,7 +307,7 @@ def search(vector: np.ndarray, user_id: str, *, top_k: int,
     return [{"score": float(h.score), **(h.payload or {})} for h in hits]
 
 
-# ── Transcript (text) branch ─────────────────────────────────────────────────
+# ── Transcript (text), OCR, and Semantic Caption branches ────────────────────
 
 def upsert_chunks(user_id: str, video_id: str, vectors: np.ndarray,
                   payloads: list[dict[str, Any]]) -> None:
@@ -248,27 +325,78 @@ def upsert_chunks(user_id: str, video_id: str, vectors: np.ndarray,
 def search_text(vector: np.ndarray, user_id: str, *, top_k: int,
                 video_id: str | None = None,
                 video_ids: list[str] | None = None,
-                include_samples: bool = False) -> list[dict[str, Any]]:
-    return _search_language(TEXT_COLLECTION, vector, user_id, top_k=top_k, video_id=video_id,
-                            video_ids=video_ids, include_samples=include_samples)
+                include_samples: bool = False,
+                camera_id: str | None = None,
+                entity_ids: list[str] | None = None,
+                objects: list[str] | None = None,
+                attributes: list[str] | None = None,
+                event_tags: list[str] | None = None,
+                t_min: float | None = None,
+                t_max: float | None = None) -> list[dict[str, Any]]:
+    return _search_language(
+        TEXT_COLLECTION, vector, user_id, top_k=top_k, video_id=video_id,
+        video_ids=video_ids, include_samples=include_samples,
+        camera_id=camera_id, entity_ids=entity_ids, objects=objects,
+        attributes=attributes, event_tags=event_tags, t_min=t_min, t_max=t_max,
+    )
 
 
 def search_ocr(vector: np.ndarray, user_id: str, *, top_k: int,
                video_id: str | None = None, video_ids: list[str] | None = None,
-               include_samples: bool = False) -> list[dict[str, Any]]:
-    return _search_language(OCR_COLLECTION, vector, user_id, top_k=top_k, video_id=video_id,
-                            video_ids=video_ids, include_samples=include_samples)
+               include_samples: bool = False,
+               camera_id: str | None = None,
+               entity_ids: list[str] | None = None,
+               objects: list[str] | None = None,
+               attributes: list[str] | None = None,
+               event_tags: list[str] | None = None,
+               t_min: float | None = None,
+               t_max: float | None = None) -> list[dict[str, Any]]:
+    return _search_language(
+        OCR_COLLECTION, vector, user_id, top_k=top_k, video_id=video_id,
+        video_ids=video_ids, include_samples=include_samples,
+        camera_id=camera_id, entity_ids=entity_ids, objects=objects,
+        attributes=attributes, event_tags=event_tags, t_min=t_min, t_max=t_max,
+    )
+
+
+def search_captions(vector: np.ndarray, user_id: str, *, top_k: int,
+                    video_id: str | None = None, video_ids: list[str] | None = None,
+                    include_samples: bool = False,
+                    camera_id: str | None = None,
+                    entity_ids: list[str] | None = None,
+                    objects: list[str] | None = None,
+                    attributes: list[str] | None = None,
+                    event_tags: list[str] | None = None,
+                    t_min: float | None = None,
+                    t_max: float | None = None) -> list[dict[str, Any]]:
+    return _search_language(
+        CAPTION_COLLECTION, vector, user_id, top_k=top_k, video_id=video_id,
+        video_ids=video_ids, include_samples=include_samples,
+        camera_id=camera_id, entity_ids=entity_ids, objects=objects,
+        attributes=attributes, event_tags=event_tags, t_min=t_min, t_max=t_max,
+    )
 
 
 def _search_language(collection: str, vector: np.ndarray, user_id: str, *, top_k: int,
                      video_id: str | None, video_ids: list[str] | None,
-                     include_samples: bool) -> list[dict[str, Any]]:
+                     include_samples: bool,
+                     camera_id: str | None = None,
+                     entity_ids: list[str] | None = None,
+                     objects: list[str] | None = None,
+                     attributes: list[str] | None = None,
+                     event_tags: list[str] | None = None,
+                     t_min: float | None = None,
+                     t_max: float | None = None) -> list[dict[str, Any]]:
     try:
         hits = client().query_points(
             collection_name=collection,
             query=vector.tolist(),
             limit=top_k,
-            query_filter=_user_filter(user_id, video_id, video_ids, include_samples),
+            query_filter=_user_filter(
+                user_id, video_id, video_ids, include_samples,
+                camera_id=camera_id, entity_ids=entity_ids, objects=objects,
+                attributes=attributes, event_tags=event_tags, t_min=t_min, t_max=t_max,
+            ),
             with_payload=True,
             search_params=qm.SearchParams(
                 quantization=qm.QuantizationSearchParams(rescore=True)
@@ -280,6 +408,56 @@ def _search_language(collection: str, vector: np.ndarray, user_id: str, *, top_k
             return []
         raise
     return [{"score": float(h.score), **(h.payload or {})} for h in hits]
+
+
+def scroll_moments(
+    user_id: str,
+    *,
+    collection: str = IMAGE_COLLECTION,
+    video_id: str | None = None,
+    video_ids: list[str] | None = None,
+    include_samples: bool = False,
+    camera_id: str | None = None,
+    entity_ids: list[str] | None = None,
+    objects: list[str] | None = None,
+    attributes: list[str] | None = None,
+    event_tags: list[str] | None = None,
+    t_min: float | None = None,
+    t_max: float | None = None,
+    limit: int = 1000,
+) -> list[dict[str, Any]]:
+    """Exact payload-filtered scroll returning moments ordered chronologically."""
+    try:
+        points, _ = client().scroll(
+            collection_name=collection,
+            scroll_filter=_user_filter(
+                user_id, video_id, video_ids, include_samples,
+                camera_id=camera_id, entity_ids=entity_ids, objects=objects,
+                attributes=attributes, event_tags=event_tags, t_min=t_min, t_max=t_max,
+            ),
+            with_payload=True,
+            with_vectors=False,
+            limit=limit,
+        )
+    except Exception as exc:
+        if "doesn't exist" in str(exc) or "Not found" in str(exc):
+            return []
+        raise
+    out = [{"score": 1.0, **(p.payload or {})} for p in points if p.payload]
+    out.sort(key=lambda item: (str(item.get("video_id", "")), float(item.get("t_start", item.get("ms", 0) / 1000.0))))
+    return out
+
+
+def set_frame_metadata(user_id: str, video_id: str, idx: int, metadata: dict[str, Any]) -> None:
+    """Attach structured metadata fields onto an already-indexed frame point."""
+    if not metadata:
+        return
+    client().set_payload(
+        collection_name=IMAGE_COLLECTION,
+        payload=metadata,
+        points=[point_id(video_id, idx)],
+        wait=True,
+    )
 
 
 def fetch_chunks(user_id: str, video_id: str) -> list[dict[str, Any]]:
@@ -335,11 +513,11 @@ def frame_times(user_id: str, video_id: str) -> list[tuple[int, int]]:
 def delete_video(user_id: str, video_id: str) -> None:
     """Purge a video from all modality collections."""
     sel = qm.FilterSelector(filter=_user_filter(user_id, video_id))
-    for coll in (IMAGE_COLLECTION, TEXT_COLLECTION, OCR_COLLECTION):
+    for coll in (IMAGE_COLLECTION, TEXT_COLLECTION, OCR_COLLECTION, CAPTION_COLLECTION):
         try:
             client().delete(collection_name=coll, points_selector=sel, wait=True)
         except Exception:
-            pass  # text collection may not exist if transcript is disabled
+            pass  # optional collection may not exist if branch is disabled
 
 
 def collection_ready() -> bool:

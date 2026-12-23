@@ -10,6 +10,7 @@ import platform
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from itertools import product
@@ -18,10 +19,14 @@ from typing import Any, Callable
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+from qdrant_client import QdrantClient
 
+from video_moment_rag import config as rag_config
 from video_moment_rag.ingest.frames import Frame
 from video_moment_rag.ingest.ocr import default_ocr_backend, extract_ocr_segments
 from video_moment_rag.providers.embed.clip_local import load_clip
+from video_moment_rag.rag import search as rag_search
+from video_moment_rag.rag import vector_store
 from video_moment_rag.rag.fusion import _fuse, _gate_ok
 
 OUT_DIR = Path(__file__).parent / "results"
@@ -320,6 +325,405 @@ def evaluate_config(name: str, selected: tuple[str, ...], queries: list[dict], i
     }
 
 
+# ---------------------------------------------------------------------------
+# Hybrid Structured + Relative Temporal Evaluation Slice (Real Qdrant + Neural)
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class HybridMoment:
+    video_id: str
+    camera_id: str
+    timestamp: int
+    entity_ids: tuple[str, ...]
+    objects: tuple[str, ...]
+    attributes: tuple[str, ...]
+    event_tags: tuple[str, ...]
+    semantic_caption: str
+    transcript: str
+    ocr_text: str
+    bg_hex: str
+    fg_hex: str
+
+
+def build_hybrid_temporal_fixture() -> tuple[list[HybridMoment], list[dict[str, Any]]]:
+    """Multi-camera retail + gate corpus for identity, object/attribute, and before/after queries."""
+    moments = [
+        # cam_lobby (video_lobby)
+        HybridMoment(
+            "video_lobby", "cam_lobby", 10, ("person_102",), ("person", "bag"),
+            ("red bag",), ("entry",),
+            "Person 102 enters the main lobby carrying a bright red bag near the glass door",
+            "Welcome to the building lobby please check in at reception",
+            "LOBBY ENTRANCE A", "#d8e0e8", "#c8322b",
+        ),
+        HybridMoment(
+            "video_lobby", "cam_lobby", 32, ("person_105",), ("person", "box"),
+            ("orange box", "box"), ("delivery",),
+            "Courier person 105 carries an orange box across the lobby floor toward reception",
+            "Parcel delivery for the third floor operations desk",
+            "DELIVERY DESK 03", "#d8e0e8", "#e68131",
+        ),
+        HybridMoment(
+            "video_lobby", "cam_lobby", 58, ("person_108",), ("person", "vest"),
+            ("green vest", "vest"), ("inspection",),
+            "Security guard wearing a green vest inspects the badge turnstile",
+            "Routine security badge sweep completed at north turnstile",
+            "SECURITY CHECK", "#d4dce2", "#3b8a4e",
+        ),
+        HybridMoment(
+            "video_lobby", "cam_lobby", 84, ("person_102", "person_105"), ("person", "bag"),
+            ("red bag",), ("handoff",),
+            "Person 102 hands a small envelope to person 105 beside the elevator bank",
+            "Sign the receipt before taking the parcel upstairs",
+            "ELEVATOR BANK B", "#d0d8e0", "#c8322b",
+        ),
+        HybridMoment(
+            "video_lobby", "cam_lobby", 108, ("person_102",), ("person", "bag"),
+            ("red bag",), ("departure",),
+            "Person 102 exits the lobby holding the red bag through the east door",
+            "East exit door unlocked for outgoing visitors",
+            "EAST EXIT", "#cbd4dc", "#c8322b",
+        ),
+        # cam_checkout (video_checkout)
+        HybridMoment(
+            "video_checkout", "cam_checkout", 14, ("person_109",), ("person", "backpack"),
+            ("blue backpack", "backpack"), ("entry",),
+            "Customer with a blue backpack walks up to checkout lane two",
+            "Next customer please step forward to register two",
+            "LANE 02 OPEN", "#e2dfd5", "#2464ac",
+        ),
+        HybridMoment(
+            "video_checkout", "cam_checkout", 36, ("person_102",), ("person", "bag"),
+            ("red bag",), ("payment",),
+            "Person 102 completes a contactless payment at the checkout counter register",
+            "Payment approved thank you for tapping your card at the register",
+            "PAID 450000 VND", "#e2dfd5", "#c8322b",
+        ),
+        HybridMoment(
+            "video_checkout", "cam_checkout", 52, ("person_102",), ("person", "bag", "receipt"),
+            ("red bag", "receipt"), ("handoff",),
+            "Cashier hands the paper receipt and packed red bag to person 102 after checkout",
+            "Here is your printed receipt and shopping bag",
+            "RECEIPT #8841", "#e2dfd5", "#c8322b",
+        ),
+        HybridMoment(
+            "video_checkout", "cam_checkout", 78, ("person_109",), ("person", "backpack"),
+            ("blue backpack", "backpack"), ("alarm",),
+            "Security alarm light flashes red by the exit gate as a tag triggers the sensor",
+            "Alert exit sensor alarm triggered please pause for verification",
+            "ALARM SENSOR 04", "#e0d8d2", "#b82424",
+        ),
+        HybridMoment(
+            "video_checkout", "cam_checkout", 94, ("person_108",), ("person", "vest"),
+            ("green vest", "vest"), ("inspection",),
+            "Security guard in a green vest walks over to inspect the shopping bag and clear the alarm",
+            "Alarm cleared false tag deactivated by security staff",
+            "ALARM CLEARED", "#dcd8d2", "#3b8a4e",
+        ),
+        # cam_gate (video_gate)
+        HybridMoment(
+            "video_gate", "cam_gate", 12, ("person_111",), ("person", "helmet"),
+            ("yellow helmet", "helmet"), ("inspection",),
+            "Dock worker wearing a yellow helmet checks the loading gate clearance",
+            "Loading dock bay one is clear for incoming vehicles",
+            "DOCK BAY 01", "#cfdce3", "#f0c432",
+        ),
+        HybridMoment(
+            "video_gate", "cam_gate", 38, ("vehicle_204", "g-000007"), ("car",),
+            ("red car",), ("arrival",),
+            "A bright red car arrives at the south security barrier gate",
+            "Red sedan approaching the south entry barrier",
+            "PLATE 30A-123.45", "#c8d6de", "#c8322b",
+        ),
+        HybridMoment(
+            "video_gate", "cam_gate", 60, ("vehicle_204", "g-000007"), ("car", "barrier"),
+            ("red car",), ("entry",),
+            "The barrier arm rises and the red car drives through into the courtyard",
+            "Barrier opened vehicle cleared into zone alpha",
+            "ZONE ALPHA ENTRY", "#c4d2da", "#c8322b",
+        ),
+        HybridMoment(
+            "video_gate", "cam_gate", 92, ("vehicle_209",), ("truck",),
+            ("blue truck",), ("delivery",),
+            "A blue delivery truck backs into loading bay two near the warehouse",
+            "Blue freight truck reversing into bay two for unloading",
+            "BAY 02 UNLOAD", "#c0ced6", "#2464ac",
+        ),
+    ]
+
+    queries: list[dict[str, Any]] = [
+        # 1. Identity / Entity queries (exact Qdrant entity_ids filter + chronological order)
+        {"q": "all appearances of person #102", "category": "identity", "gt": ("video_checkout", 36),
+         "valid_gts": [("video_checkout", 36), ("video_lobby", 10), ("video_lobby", 84)]},
+        {"q": "show entity person_102 on cam_lobby", "category": "identity", "gt": ("video_lobby", 10),
+         "valid_gts": [("video_lobby", 10), ("video_lobby", 84), ("video_lobby", 108)]},
+        {"q": "all appearances of person #105", "category": "identity", "gt": ("video_lobby", 32),
+         "valid_gts": [("video_lobby", 32), ("video_lobby", 84)]},
+        {"q": "all appearances of vehicle #204", "category": "identity", "gt": ("video_gate", 38),
+         "valid_gts": [("video_gate", 38), ("video_gate", 60)]},
+        {"q": "track G-000007 across cameras", "category": "identity", "gt": ("video_gate", 38),
+         "valid_gts": [("video_gate", 38), ("video_gate", 60)]},
+        {"q": "show entity person_109 on cam_checkout", "category": "identity", "gt": ("video_checkout", 14),
+         "valid_gts": [("video_checkout", 14), ("video_checkout", 78)]},
+        # 2. Object/Attribute + Semantic queries (CLIP + Caption + OCR + structured boost)
+        {"q": "the person carrying a red bag on cam_lobby", "category": "object_attribute", "gt": ("video_lobby", 10),
+         "valid_gts": [("video_lobby", 10), ("video_lobby", 84), ("video_lobby", 108)]},
+        {"q": "worker wearing a yellow helmet near the dock", "category": "object_attribute", "gt": ("video_gate", 12),
+         "valid_gts": [("video_gate", 12)]},
+        {"q": "customer with a blue backpack at checkout", "category": "object_attribute", "gt": ("video_checkout", 14),
+         "valid_gts": [("video_checkout", 14), ("video_checkout", 78)]},
+        {"q": "person holding an orange box in the lobby", "category": "object_attribute", "gt": ("video_lobby", 32),
+         "valid_gts": [("video_lobby", 32)]},
+        {"q": "security guard wearing a green vest on cam_lobby", "category": "object_attribute", "gt": ("video_lobby", 58),
+         "valid_gts": [("video_lobby", 58)]},
+        {"q": "blue truck reversing into loading bay", "category": "object_attribute", "gt": ("video_gate", 92),
+         "valid_gts": [("video_gate", 92)]},
+        # 3. Event-anchored relative temporal queries (2-stage anchor -> before/after window)
+        {"q": "events after the payment", "category": "relative_temporal", "gt": ("video_checkout", 52),
+         "valid_gts": [("video_checkout", 52), ("video_checkout", 78)]},
+        {"q": "what happened before the red car arrived", "category": "relative_temporal", "gt": ("video_gate", 12),
+         "valid_gts": [("video_gate", 12)]},
+        {"q": "within 25 seconds after the alarm triggered", "category": "relative_temporal", "gt": ("video_checkout", 94),
+         "valid_gts": [("video_checkout", 94)]},
+        {"q": "events after the red car arrived", "category": "relative_temporal", "gt": ("video_gate", 60),
+         "valid_gts": [("video_gate", 60), ("video_gate", 92)]},
+        {"q": "events before the handoff on cam_lobby", "category": "relative_temporal", "gt": ("video_lobby", 58),
+         "valid_gts": [("video_lobby", 58), ("video_lobby", 32)]},
+        {"q": "person with a receipt after the payment", "category": "relative_temporal", "gt": ("video_checkout", 52),
+         "valid_gts": [("video_checkout", 52)]},
+    ]
+    return moments, queries
+
+
+def _render_hybrid_moment(m: HybridMoment) -> Image.Image:
+    img = Image.new("RGB", (320, 220), m.bg_hex)
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((0, 145, 320, 220), fill="#58606c")
+    draw.rounded_rectangle((70, 75, 250, 175), radius=12, fill=m.fg_hex, outline="#22262e", width=3)
+    draw.rectangle((14, 14, 306, 52), fill="white", outline="#22262e", width=2)
+    draw.text((22, 24), m.ocr_text[:28], font=_font(16), fill="#14161a")
+    return img
+
+
+def evaluate_hybrid_temporal_slice(models: dict[str, Any], *, tolerance_s: float = 4.0) -> dict[str, Any]:
+    """Evaluate identity, object/attribute, and before/after relative temporal queries on real Qdrant."""
+    clip_model = models.get("visual")
+    text_model = models.get("text")
+    if clip_model is None or text_model is None:
+        return {"status": "unavailable", "missing": [k for k in ("visual", "text") if models.get(k) is None]}
+
+    moments, queries = build_hybrid_temporal_fixture()
+    images = [_render_hybrid_moment(m) for m in moments]
+    img_vecs = clip_model.images(images)
+    text_vecs = text_model.encode([m.transcript for m in moments], normalize_embeddings=True, show_progress_bar=False)
+    ocr_vecs = text_model.encode([m.ocr_text for m in moments], normalize_embeddings=True, show_progress_bar=False)
+    cap_texts = [
+        f"{m.semantic_caption} {' '.join(m.objects)} {' '.join(m.attributes)} {' '.join(m.event_tags)}"
+        for m in moments
+    ]
+    cap_vecs = text_model.encode(cap_texts, normalize_embeddings=True, show_progress_bar=False)
+
+    user_id = "eval_hybrid_tenant"
+    orig_client = vector_store._client
+    orig_quant = vector_store.QDRANT_QUANTIZATION
+    orig_img_dim = vector_store.image_dim
+    orig_txt_dim = vector_store.text_dim
+    orig_embed_text = rag_search.embed_text
+    orig_embed_query = rag_search.embed_query
+    orig_videos_by_ids = rag_search.db.videos_by_ids
+    orig_presign = rag_search.storage.presign_capable
+    orig_rerank = rag_config.ENABLE_RERANK
+
+    def _encode_q(q: str) -> np.ndarray:
+        return text_model.encode(
+            ["Represent this sentence for searching relevant passages: " + q],
+            normalize_embeddings=True,
+            show_progress_bar=False,
+        )[0]
+
+    def _encode_clip(q: str) -> np.ndarray:
+        return clip_model.texts([q])[0]
+
+    def _match_rank(citations: list[dict[str, Any]], valid_gts: list[tuple[str, int]]) -> int | None:
+        for rank, c in enumerate(citations[:5], 1):
+            t_c = float(c.get("t_start", c.get("ms", 0) / 1000.0))
+            if any(c["video_id"] == vid and abs(t_c - ts) <= tolerance_s for vid, ts in valid_gts):
+                return rank
+        return None
+
+    with closing(QdrantClient(":memory:")) as qclient:
+        try:
+            vector_store._client = qclient
+            vector_store.QDRANT_QUANTIZATION = False
+            vector_store.image_dim = lambda: int(img_vecs.shape[1])
+            vector_store.text_dim = lambda: int(text_vecs.shape[1])
+            rag_search.embed_text = _encode_clip
+            rag_search.embed_query = _encode_q
+            rag_search.db.videos_by_ids = lambda ids: {
+                vid: {"id": vid, "title": vid, "source": "upload", "storage_key": f"{user_id}/{vid}/source.mp4"}
+                for vid in ids
+            }
+            rag_search.storage.presign_capable = lambda: False
+            rag_config.ENABLE_RERANK = False
+
+            vector_store.ensure_collection()
+            vector_store.ensure_text_collection()
+            vector_store.ensure_ocr_collection()
+            vector_store.ensure_caption_collection()
+
+            # Group by video_id to upsert cleanly
+            by_video: dict[str, list[tuple[int, HybridMoment]]] = {}
+            for i, m in enumerate(moments):
+                by_video.setdefault(m.video_id, []).append((i, m))
+
+            for vid, items in by_video.items():
+                idxs = [i for i, _ in items]
+                frame_payloads = [
+                    {
+                        "user_id": user_id,
+                        "video_id": m.video_id,
+                        "camera_id": m.camera_id,
+                        "ms": m.timestamp * 1000,
+                        "idx": local_i,
+                        "t_start": float(m.timestamp),
+                        "t_end": float(m.timestamp),
+                        "entity_ids": list(m.entity_ids),
+                        "objects": list(m.objects),
+                        "attributes": list(m.attributes),
+                        "event_tags": list(m.event_tags),
+                        "semantic_caption": m.semantic_caption,
+                        "modality": "frame",
+                    }
+                    for local_i, (_, m) in enumerate(items)
+                ]
+                vector_store.upsert_frames(user_id, vid, range(len(items)), img_vecs[idxs], frame_payloads)
+                vector_store.upsert_chunks(
+                    user_id,
+                    vid,
+                    text_vecs[idxs],
+                    [
+                        {
+                            "user_id": user_id,
+                            "video_id": m.video_id,
+                            "camera_id": m.camera_id,
+                            "ms": m.timestamp * 1000,
+                            "t_start": float(m.timestamp),
+                            "t_end": float(m.timestamp + 4),
+                            "text": m.transcript,
+                            "modality": "text",
+                        }
+                        for _, m in items
+                    ],
+                )
+                vector_store.upsert_ocr(
+                    user_id,
+                    vid,
+                    ocr_vecs[idxs],
+                    [
+                        {
+                            "camera_id": m.camera_id,
+                            "ms": m.timestamp * 1000,
+                            "t_start": float(m.timestamp),
+                            "t_end": float(m.timestamp),
+                            "text": m.ocr_text,
+                            "ocr_confidence": 0.95,
+                        }
+                        for _, m in items
+                    ],
+                )
+                vector_store.upsert_captions(
+                    user_id,
+                    vid,
+                    cap_vecs[idxs],
+                    [
+                        {
+                            "idx": local_i,
+                            "camera_id": m.camera_id,
+                            "ms": m.timestamp * 1000,
+                            "t_start": float(m.timestamp),
+                            "t_end": float(m.timestamp),
+                            "text": cap_texts[global_i],
+                            "entity_ids": list(m.entity_ids),
+                            "objects": list(m.objects),
+                            "attributes": list(m.attributes),
+                            "event_tags": list(m.event_tags),
+                            "semantic_caption": m.semantic_caption,
+                        }
+                        for local_i, (global_i, m) in enumerate(items)
+                    ],
+                )
+
+            def _eval_runner(mode: str) -> dict[str, Any]:
+                by_cat: dict[str, list[dict[str, Any]]] = {"identity": [], "object_attribute": [], "relative_temporal": []}
+                all_lat: list[float] = []
+                for q in queries:
+                    t0 = time.perf_counter()
+                    if mode == "plain_semantic":
+                        scope = dict(top_k=12, video_id=None, video_ids=None, include_samples=False)
+                        vh, th, oh, ch = rag_search._run_dense_branches(q["q"], user_id, scope=scope, include_captions=True)
+                        fused = _fuse(vh, th, oh, caption_hits=ch)
+                        cits = rag_search._format_citations(fused[:6], user_id)
+                    else:
+                        res = rag_search.retrieve(q["q"], user_id, top_k=6, include_samples=False)
+                        cits = res["citations"]
+                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                    all_lat.append(elapsed_ms)
+                    rank = _match_rank(cits, q["valid_gts"])
+                    grounded = bool(
+                        rank == 1 and cits and cits[0].get("clip_url", "").startswith("/api/videos/")
+                    )
+                    by_cat[q["category"]].append(
+                        {
+                            "q": q["q"],
+                            "hit1": rank == 1,
+                            "rec5": rank is not None,
+                            "grounded_at_1": grounded,
+                            "latency_ms": elapsed_ms,
+                            "top_observed": (cits[0]["video_id"], cits[0]["t_start"]) if cits else None,
+                        }
+                    )
+
+                def _summarize(items: list[dict[str, Any]]) -> dict[str, Any]:
+                    n = max(1, len(items))
+                    lats = [x["latency_ms"] for x in items]
+                    return {
+                        "queries": len(items),
+                        "hit_at_1": round(sum(x["hit1"] for x in items) / n, 4),
+                        "recall_at_5": round(sum(x["rec5"] for x in items) / n, 4),
+                        "timestamp_grounding_at_1": round(sum(x["grounded_at_1"] for x in items) / n, 4),
+                        "latency": _timing(lats),
+                    }
+
+                flat = [row for grp in by_cat.values() for row in grp]
+                return {
+                    "overall": _summarize(flat),
+                    "by_category": {cat: _summarize(rows) for cat, rows in by_cat.items()},
+                }
+
+            baseline = _eval_runner("plain_semantic")
+            hybrid = _eval_runner("hybrid_temporal")
+        finally:
+            vector_store._client = orig_client
+            vector_store.QDRANT_QUANTIZATION = orig_quant
+            vector_store.image_dim = orig_img_dim
+            vector_store.text_dim = orig_txt_dim
+            rag_search.embed_text = orig_embed_text
+            rag_search.embed_query = orig_embed_query
+            rag_search.db.videos_by_ids = orig_videos_by_ids
+            rag_search.storage.presign_capable = orig_presign
+            rag_config.ENABLE_RERANK = orig_rerank
+
+    return {
+        "status": "complete",
+        "moments_indexed": len(moments),
+        "cameras": sorted({m.camera_id for m in moments}),
+        "total_queries": len(queries),
+        "tolerance_seconds": tolerance_s,
+        "plain_semantic_baseline": baseline,
+        "hybrid_structured_temporal": hybrid,
+    }
+
+
 def format_report(report: dict) -> str:
     lines = [
         "# Multimodal retrieval evaluation", "",
@@ -349,6 +753,41 @@ def format_report(report: dict) -> str:
         for stage, duration in row.get("latency", {}).items():
             if duration and stage != "total":
                 lines.append(f"| {row['config']} | {stage} | {duration['p50_ms']:.2f} | {duration['p95_ms']:.2f} |")
+
+    ht = report.get("hybrid_temporal_eval")
+    if ht and ht.get("status") == "complete":
+        lines += [
+            "",
+            "## Hybrid Structured + Relative Temporal Evaluation Slice",
+            "",
+            f"Evaluated on in-memory Qdrant across `{len(ht['cameras'])}` cameras "
+            f"(`{', '.join(ht['cameras'])}`), `{ht['moments_indexed']}` structured moments, "
+            f"and `{ht['total_queries']}` queries (identity, object/attribute, and before/after "
+            f"relative temporal) with `±{ht['tolerance_seconds']:.0f}s` timestamp grounding tolerance.",
+            "",
+            "| Retrieval Mode | Category | Queries | Hit@1 | Recall@5 | Timestamp Grounding@1 | p50 / p95 (ms) |",
+            "|---|---|---:|---:|---:|---:|---:|",
+        ]
+        for label, block in (
+            ("plain_semantic_baseline", ht["plain_semantic_baseline"]),
+            ("hybrid_structured_temporal", ht["hybrid_structured_temporal"]),
+        ):
+            for cat in ("identity", "object_attribute", "relative_temporal"):
+                r = block["by_category"][cat]
+                lat = r["latency"]
+                lines.append(
+                    f"| `{label}` | `{cat}` | {r['queries']} | {r['hit_at_1']:.1%} | "
+                    f"{r['recall_at_5']:.1%} | {r['timestamp_grounding_at_1']:.1%} | "
+                    f"{lat['p50_ms']:.2f} / {lat['p95_ms']:.2f} |"
+                )
+            ov = block["overall"]
+            lat = ov["latency"]
+            lines.append(
+                f"| **`{label}`** | **overall** | **{ov['queries']}** | **{ov['hit_at_1']:.1%}** | "
+                f"**{ov['recall_at_5']:.1%}** | **{ov['timestamp_grounding_at_1']:.1%}** | "
+                f"{lat['p50_ms']:.2f} / {lat['p95_ms']:.2f} |"
+            )
+
     lines += ["", "## Error analysis", ""]
     for name, reason in report["unavailable_models"].items():
         lines.append(f"- {name} checkpoint unavailable ({reason}).")
@@ -398,6 +837,7 @@ def run_eval(out_dir: Path = OUT_DIR, *, allow_partial: bool = False, clip_model
             for name, branches in ABLATIONS.items()]
     if not any(row["status"] == "complete" for row in rows):
         raise RuntimeError("No retrieval ablation completed")
+    hybrid_eval = evaluate_hybrid_temporal_slice(models)
 
     cpuinfo = Path("/proc/cpuinfo")
     cpu = next((line.split(":", 1)[1].strip() for line in cpuinfo.read_text().splitlines()
@@ -414,6 +854,7 @@ def run_eval(out_dir: Path = OUT_DIR, *, allow_partial: bool = False, clip_model
         "ocr_sign_matches": sum(scene.sign in read.upper().replace(" ", "") for scene, read
                                 in zip(test_scenes, test_text, strict=True)),
         "dev_ocr_ms": dev_ocr_ms, "test_ocr_ms": test_ocr_ms, "test_ablations": rows,
+        "hybrid_temporal_eval": hybrid_eval,
     }
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
