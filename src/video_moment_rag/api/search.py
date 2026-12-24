@@ -273,12 +273,7 @@ def ask_stream(req: AskRequest, uid: str = Depends(user_id_dep)):
 
 @router.get("/api/transcript/{video_id}")
 def transcript(video_id: str, uid: str = Depends(user_id_dep)):
-    """The full timed transcript `[{text, t_start, t_end}]` for the synced
-    transcript panel — served straight from the durable copy in object storage
-    (`{owner}/{video_id}/transcript.json`). GCP-only: 404 when the video has no stored
-    transcript (an upload, a caption-less video, or a sample not yet re-seeded)."""
-    import json
-
+    """Return timed cues from storage, or an empty list for videos without cues."""
     row = db.get_video(video_id)
     if row is None:
         raise HTTPException(404, "Video not found.")
@@ -287,13 +282,14 @@ def transcript(video_id: str, uid: str = Depends(user_id_dep)):
         raise HTTPException(403, "Not your video.")
     try:
         raw = storage.get_bytes(storage.transcript_key(owner, video_id))
-    except Exception:
-        raise HTTPException(404, "No transcript stored for this video.")
-    try:
         chunks = json.loads(raw)
-    except Exception:
+        if not isinstance(chunks, list):
+            raise ValueError("Expected a list of transcript chunks")
+    except FileNotFoundError:
+        chunks = []
+    except ValueError:
         raise HTTPException(500, "Stored transcript is unreadable.")
-    return {"video_id": video_id, "owner": owner, "chunks": chunks}
+    return {"video_id": video_id, "owner": owner, "chunks": chunks, "has_transcript": bool(chunks)}
 
 
 # ── Media (local-dev only; buckets serve these via presigned URLs) ───────────

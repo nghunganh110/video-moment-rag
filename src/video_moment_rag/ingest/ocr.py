@@ -3,7 +3,7 @@
 Extracts dense on-screen text (slides, CLI commands, error codes, formulas, signs,
 license plates) that is never spoken aloud and too fine-grained for CLIP embeddings.
 Consecutive frames displaying the same static slide are collapsed into timed
-`OCRSegment` spans via token Jaccard similarity deduplication.
+`OCRSegment` spans when their normalized readings match.
 """
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ import subprocess
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Callable, Iterable, Protocol
+
+from PIL import Image, ImageOps, ImageStat
 
 from .. import config
 from .frames import Frame
@@ -48,13 +50,13 @@ def _is_meaningful_ocr(text: str, *, min_alnum: int = 3) -> bool:
     compact = re.sub(r"\s+", "", text)
     if not compact:
         return False
-    alnum = re.findall(r"[A-Za-z0-9]", compact)
+    alnum = [char for char in compact if char.isalnum()]
     if len(alnum) < min_alnum:
         return False
     if len(alnum) / len(compact) < 0.55:
         return False
-    tokens = re.findall(r"[A-Za-z0-9]+", text)
-    if not any(len(tok) >= 2 for tok in tokens):
+    tokens = re.findall(r"[^\W_]+", text)
+    if not any(len(tok) >= 2 for tok in tokens) and text.isascii():
         return False
     # Reject strings dominated by disconnected 1-character fragments
     if len(tokens) >= 3 and sum(len(tok) == 1 for tok in tokens) / len(tokens) > 0.5:
@@ -62,14 +64,18 @@ def _is_meaningful_ocr(text: str, *, min_alnum: int = 3) -> bool:
     return True
 
 
-def _token_jaccard(a: str, b: str) -> float:
-    ta = set(re.findall(r"[a-z0-9]+", a.lower()))
-    tb = set(re.findall(r"[a-z0-9]+", b.lower()))
-    if not ta and not tb:
-        return 1.0
-    if not ta or not tb:
-        return 0.0
-    return len(ta & tb) / len(ta | tb)
+def _prepare_tesseract_image(jpeg_bytes: bytes) -> bytes:
+    """Prepare light-on-dark text for Tesseract while preserving light frames."""
+    with Image.open(io.BytesIO(jpeg_bytes)) as image:
+        gray = image.convert("L")
+    if ImageStat.Stat(gray).mean[0] >= 105:
+        return jpeg_bytes
+    prepared = ImageOps.autocontrast(ImageOps.invert(gray))
+    if max(prepared.size) <= 960:
+        prepared = prepared.resize((prepared.width * 2, prepared.height * 2), Image.Resampling.LANCZOS)
+    output = io.BytesIO()
+    prepared.save(output, format="PNG")
+    return output.getvalue()
 
 
 def default_ocr_backend() -> Callable[[bytes], list[OCRBox]] | None:
@@ -95,10 +101,11 @@ def default_ocr_backend() -> Callable[[bytes], list[OCRBox]] | None:
         return None
 
     def tesseract(jpeg_bytes: bytes) -> list[OCRBox]:
+        prepared = _prepare_tesseract_image(jpeg_bytes)
         for mode in ("11", "6"):
             result = subprocess.run(
                 ["tesseract", "stdin", "stdout", "-l", config.OCR_TESSERACT_LANG, "--psm", mode, "tsv"],
-                input=jpeg_bytes, capture_output=True, check=True, timeout=10,
+                input=prepared, capture_output=True, check=True, timeout=10,
                 env={**os.environ, "OMP_THREAD_LIMIT": "1"},
             )
             lines = defaultdict(list)
@@ -114,7 +121,6 @@ def default_ocr_backend() -> Callable[[bytes], list[OCRBox]] | None:
                 return reading
         return []
 
-
     return tesseract
 
 
@@ -124,7 +130,6 @@ def extract_ocr_segments(
     backend: Callable[[bytes], list[OCRBox]] | None = None,
     min_conf: float = 0.5,
     min_chars: int = 3,
-    dedup_similarity: float = 0.85,
 ) -> list[OCRSegment]:
     """Run OCR on sampled video frames and merge consecutive duplicate slides into spans."""
     reader = backend or default_ocr_backend()
@@ -148,17 +153,15 @@ def extract_ocr_segments(
             previous_read = False
             continue
         avg_conf = sum(kept_confs) / len(kept_confs)
-        t_sec = round(frame.ms / 1000.0, 2)
+        t_sec = frame.ms / 1000.0
 
-        if previous_read and segments and _token_jaccard(segments[-1].text, joined) >= dedup_similarity:
+        if previous_read and segments and segments[-1].text.casefold() == joined.casefold():
             prev = segments[-1]
-            # Extend static-slide span and keep the richer/higher-confidence reading
-            best_text = joined if len(joined) > len(prev.text) else prev.text
             segments[-1] = OCRSegment(
                 t_start=prev.t_start,
                 t_end=max(prev.t_end, t_sec),
                 ms=prev.ms,
-                text=best_text,
+                text=prev.text,
                 confidence=round(max(prev.confidence, avg_conf), 4),
             )
         else:

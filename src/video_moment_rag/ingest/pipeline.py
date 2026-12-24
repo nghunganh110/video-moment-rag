@@ -31,7 +31,7 @@ from ..rag import vector_store
 from ..rag.embeddings import embed_docs, embed_jpegs
 from . import fetch as fetch_mod
 from .dedup import dedup
-from .frames import Frame, sample
+from .frames import Frame, nearest_frame, sample
 from .metadata import (
     align_metadata_to_frames,
     caption_frames_vlm,
@@ -134,7 +134,7 @@ def t_embed_index(video_id: str, user_id: str, frames: list[Frame],
         vectors = embed_jpegs([f.jpeg for f in batch])
         payloads = []
         for i, (f, m) in enumerate(zip(batch, meta_batch, strict=True)):
-            t_sec = round(f.ms / 1000.0, 2)
+            t_sec = f.ms / 1000.0
             payload = {
                 "user_id": user_id,
                 "video_id": video_id,
@@ -178,8 +178,8 @@ def t_embed_index(video_id: str, user_id: str, frames: list[Frame],
                 {
                     "idx": idx,
                     "ms": f.ms,
-                    "t_start": round(f.ms / 1000.0, 2),
-                    "t_end": round(f.ms / 1000.0, 2),
+                    "t_start": f.ms / 1000.0,
+                    "t_end": f.ms / 1000.0,
                     "text": cap_text,
                     "embed_version": TEXT_EMBED_VERSION,
                     **m,
@@ -271,7 +271,10 @@ def t_transcript(video_id: str, user_id: str, path: str | None = None) -> int:
 
 
 @task(name="ocr", retries=1, retry_delay_seconds=15)
-def t_ocr(video_id: str, user_id: str, frames: list[Frame]) -> int:
+def t_ocr(
+    video_id: str, user_id: str, frames: list[Frame],
+    kept_frame_times: list[tuple[int, int]] | None = None,
+) -> int:
     from ..config import ENABLE_OCR, TEXT_EMBED_VERSION
     from ..rag.embeddings import embed_docs
     from .ocr import default_ocr_backend, extract_ocr_segments
@@ -286,11 +289,20 @@ def t_ocr(video_id: str, user_id: str, frames: list[Frame]) -> int:
         return 0
     vector_store.ensure_ocr_collection()
     vectors = embed_docs([s.text for s in segments])
-    vector_store.upsert_ocr(user_id, video_id, vectors, [
-        {"text": s.text, "ms": s.ms, "t_start": s.t_start, "t_end": s.t_end,
-         "ocr_confidence": s.confidence, "embed_version": TEXT_EMBED_VERSION}
-        for s in segments
-    ])
+    frame_times = (
+        kept_frame_times if kept_frame_times is not None else vector_store.frame_times(user_id, video_id)
+    )
+    payloads = []
+    for s in segments:
+        payload = {
+            "text": s.text, "ms": s.ms, "t_start": s.t_start, "t_end": s.t_end,
+            "ocr_confidence": s.confidence, "embed_version": TEXT_EMBED_VERSION,
+        }
+        frame = nearest_frame(frame_times, s.ms)
+        if frame is not None:
+            payload["idx"], payload["frame_ms"] = frame
+        payloads.append(payload)
+    vector_store.upsert_ocr(user_id, video_id, vectors, payloads)
     return len(segments)
 
 
@@ -309,7 +321,7 @@ def ingest_video(video_id: str, user_id: str) -> dict:
         # Pass the scratch file: uploads have no captions, so ASR reads its audio.
         t = t_transcript(video_id, user_id, path)
         try:
-            ocr_count = t_ocr(video_id, user_id, ocr_frames)
+            ocr_count = t_ocr(video_id, user_id, ocr_frames, [(idx, f.ms) for idx, f in enumerate(frames)])
         except Exception:
             logger.exception("ocr_ingest_failed", extra={"video_id": video_id, "attempt": attempt})
             ocr_count = 0

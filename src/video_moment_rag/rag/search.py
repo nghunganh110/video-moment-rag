@@ -19,16 +19,18 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from .. import config, db, llm, storage
 from ..config import BRANCH_TOP_K, FUSION_WINDOW_S, TOP_K
+from ..ingest.frames import nearest_frame
 from ..observability import branch_duration, branch_errors
 from . import agent, query_split, vector_store
 from .citations import _CITE_RE, _clip_url, _deeplink, _seconds, _validate_citations
 from .embeddings import embed_query, embed_text
-from .fusion import _fuse, _gate_ok
+from .fusion import _fuse, _gate_ok, _hit_end, _hit_time
 
 logger = logging.getLogger(__name__)
 
@@ -55,14 +57,10 @@ def _media_url(video: dict | None, user_id: str, video_id: str) -> str | None:
 
 
 def _match_pct(w: dict) -> int:
-    """A 0-100 'match %' for the card — the moment's REAL strength, not its rank.
+    """Use the reranker's relevance when available, else calibrated branch scores."""
+    if "rerank" in w and any(w.get(mod) for mod in ("text", "ocr", "caption")):
+        return round(50 + 50 * w["rerank"])
 
-    RRF/blend are rank-based and squash together (rank 1/2/3 = 0.0164/0.0161/0.0159),
-    so a naive score-vs-top would show every result at ~99%. Instead we read the raw
-    branch signal: the reranker's 0-1 relevance when the moment was judged, else the
-    raw cosine mapped between its gate threshold (weak) and its STRONG threshold.
-    Take the strongest branch. Shown moments already cleared the gate, so the display
-    is floored at BASE — nothing legitimate ever reads as ~0%."""
     def _norm(v: float, lo: float, hi: float) -> float:
         if hi <= lo:
             return 1.0 if v >= hi else 0.0
@@ -75,14 +73,15 @@ def _match_pct(w: dict) -> int:
                                config.CONFIDENCE_THRESHOLD, config.VISUAL_STRONG))
     tx = w.get("text")
     if tx:
-        # The reranker already outputs a 0-1 relevance; prefer it when present.
-        strengths.append(w["rerank"] if "rerank" in w else
-                         _norm(tx.get("score", 0.0),
+        strengths.append(_norm(tx.get("score", 0.0),
                                config.TEXT_CONFIDENCE_THRESHOLD, config.TEXT_STRONG))
     oc = w.get("ocr")
     if oc:
-        strengths.append(_norm(oc.get("score", 0.0),
-                               config.OCR_CONFIDENCE_THRESHOLD, config.OCR_STRONG))
+        strength = _norm(oc.get("score", 0.0), config.OCR_CONFIDENCE_THRESHOLD, config.OCR_STRONG)
+        # A lone OCR token can retrieve a logo or title even on a specific query.
+        if len(re.findall(r"[^\W_]+", oc.get("text") or "")) <= 1:
+            strength = min(strength, 0.8)
+        strengths.append(strength)
     cp = w.get("caption")
     if cp:
         strengths.append(_norm(cp.get("score", 0.0),
@@ -198,33 +197,44 @@ def _format_citations(
     videos = db.videos_by_ids(sorted({w["video_id"] for w in windows}))
     _frames: dict[tuple[str, str], list[tuple[int, int]]] = {}
 
-    def _preview(owner: str, vid: str, ms: int) -> str | None:
+    def _nearest(owner: str, vid: str, ms: int) -> tuple[int, int] | None:
         key = (owner, vid)
         if key not in _frames:
             _frames[key] = vector_store.frame_times(owner, vid)
-        fts = _frames[key]
-        if not fts:
-            return None
-        idx = min(fts, key=lambda t: abs(t[1] - ms))[0]
-        return _thumb_url(owner, vid, idx)
+        return nearest_frame(_frames[key], ms)
 
     citations: list[dict[str, Any]] = []
     for i, w in enumerate(windows, 1):
         vid = w["video_id"]
         meta = videos.get(vid)
         fr, tx, ocr, cap = w.get("frame"), w.get("text"), w.get("ocr"), w.get("caption")
-        span = tx or ocr or cap
-        ms = int(fr["ms"]) if fr and "ms" in fr else int(w["t"] * 1000)
-        idx = int(fr["idx"]) if fr and fr.get("idx") is not None else (
-            int(cap["idx"]) if cap and cap.get("idx") is not None else None
-        )
+        point = fr or cap or ocr
+        anchor = point or tx
+        t = _hit_time(anchor) if anchor else w["t"]
+        ms = round(t * 1000)
+        modalities = set(w["modalities"])
+        if ocr and not _hit_time(ocr) <= t <= _hit_end(ocr):
+            ocr = None
+            modalities.discard("ocr")
+        if cap and _hit_time(cap) != t:
+            cap = None
+            modalities.discard("caption")
+        if tx and not _hit_time(tx) <= t <= _hit_end(tx):
+            tx = None
+            modalities.discard("text")
         owner = w.get("owner") or user_id
-        t_start = round(
-            float(w.get("t_start", span.get("t_start", w["t"]) if span else ms / 1000.0)), 2
+        frame_hit = next(
+            (hit for hit in (fr, cap, ocr) if hit and hit.get("idx") is not None), None,
         )
-        t_end = round(
-            float(w.get("t_end", span.get("t_end", t_start) if span else t_start)), 2
+        frame = (
+            (int(frame_hit["idx"]), frame_hit.get("frame_ms", frame_hit.get("ms", ms)))
+            if frame_hit else _nearest(owner, vid, ms)
         )
+        idx, frame_ms = frame if frame is not None else (None, None)
+        thumbnail = _thumb_url(owner, vid, idx) if idx is not None else None
+        t_start = ms / 1000.0
+        span = ocr or (tx if point is None else point)
+        t_end = round(max(t_start, w.get("t_end", _hit_end(span) if span else t_start)), 3)
         citation: dict[str, Any] = {
             "n": i,
             "video_id": vid,
@@ -237,18 +247,20 @@ def _format_citations(
             "t_start": t_start,
             "t_end": t_end,
             "idx": idx,
-            "thumbnail": _thumb_url(owner, vid, idx) if idx is not None else None,
-            "preview": None if idx is not None else _preview(owner, vid, ms),
+            "thumbnail": thumbnail,
+            "preview": thumbnail if frame_hit is None or frame_hit is ocr else None,
+            "frame_ms": frame_ms,
+            "frame_timestamp": _seconds(frame_ms) if frame_ms is not None else None,
             "media_url": _media_url(meta, owner, vid),
-            "clip_url": _clip_url(vid, t_start, t_end),
-            "deeplink": _deeplink(meta, vid, ms),
+            "clip_url": _clip_url(vid, t_start, t_end, pad_s=0),
+            "deeplink": _deeplink(meta, vid, ms) if (meta or {}).get("source") == "youtube" else None,
             "score": round(float(w.get("blend", w.get("rrf", 1.0))), 4),
             "match": _match_pct(w),
             "transcript": (tx or {}).get("text"),
             "ocr_text": (ocr or {}).get("text"),
             "ocr_confidence": (ocr or {}).get("ocr_confidence"),
             "speaker": (tx or {}).get("speaker"),
-            "modalities": sorted(w["modalities"]),
+            "modalities": sorted(modalities),
         }
         # Optional structured metadata fields (additive, backward-compatible)
         if w.get("camera_id"):
@@ -261,13 +273,18 @@ def _format_citations(
             citation["attributes"] = list(w["attributes"])
         if w.get("event_tags"):
             citation["event_tags"] = list(w["event_tags"])
-        semantic_cap = w.get("semantic_caption") or (cap or {}).get("semantic_caption") or (cap or {}).get("text")
+        semantic_cap = (fr or {}).get("semantic_caption") or (
+            (cap or {}).get("semantic_caption") or (cap or {}).get("text")
+        )
+        if w.get("structured_match") and not w.get("temporal_relation"):
+            semantic_cap = w.get("semantic_caption") or semantic_cap
         if semantic_cap:
             citation["semantic_caption"] = semantic_cap
         if w.get("temporal_relation"):
             citation["temporal_relation"] = w["temporal_relation"]
             citation["anchor_ms"] = w.get("anchor_ms")
             citation["anchor_timestamp"] = _seconds(int(w["anchor_ms"])) if w.get("anchor_ms") is not None else None
+            citation["anchor_evidence"] = w.get("anchor_evidence")
         citations.append(citation)
     return citations
 
@@ -478,119 +495,112 @@ def _retrieve_temporal(
             "structured_matched": False,
         }
 
-    # Pick strongest anchor per video, discarding weak distractor videos whose anchor
-    # score is far below the top anchor (prevents unrelated videos from hijacking Stage 2).
-    top_anchor_rrf = float(anchor_windows[0]["rrf"]) if anchor_windows else 0.0
-    anchors_by_video: dict[str, tuple[float, float]] = {}
+    # Anchor on the actual evidence. A high RRF alone can just mean several
+    # unrelated branches had hits at the same time.
+    thresholds = {
+        "frame": (config.CONFIDENCE_THRESHOLD, config.VISUAL_STRONG),
+        "text": (config.TEXT_CONFIDENCE_THRESHOLD, config.TEXT_STRONG),
+        "ocr": (config.OCR_CONFIDENCE_THRESHOLD, config.OCR_STRONG),
+        "caption": (config.CAPTION_CONFIDENCE_THRESHOLD, config.CAPTION_STRONG),
+    }
+    anchor_terms = set(re.findall(r"\w+", anchor_q.casefold())) - {"a", "an", "the"}
+    candidates = []
     for w in anchor_windows:
-        vid = w["video_id"]
+        for mod, (floor, strong) in thresholds.items():
+            hit = w.get(mod)
+            if not hit:
+                continue
+            tagged = set(anchor_tags).intersection(hit.get("event_tags") or [])
+            words = set(re.findall(r"\w+", (hit.get("text") or "").casefold()))
+            exact_ocr = mod == "ocr" and bool(anchor_terms) and anchor_terms <= words
+            score = float(hit.get("score", 0.0))
+            if not tagged and not exact_ocr and score < floor:
+                continue
+            strength = (score - floor) / max(strong - floor, 0.01)
+            priority = (bool(tagged), exact_ocr, strength, w["rrf"])
+            candidates.append((priority, w["video_id"], hit))
+
+    anchors_by_video: dict[str, tuple[dict, float]] = {}
+    candidates.sort(key=lambda candidate: candidate[0], reverse=True)
+    for (tagged, exact_ocr, strength, _), vid, hit in candidates:
         if vid in anchors_by_video:
             continue
-        w_rrf = float(w["rrf"])
-        best_raw = max(
-            float((w.get(mod) or {}).get("score", 0.0))
-            for mod in ("frame", "text", "ocr", "caption")
-        )
-        has_meta = bool(w.get("metadata_match")) or (
-            bool(anchor_tags) and bool(set(anchor_tags) & set(w.get("event_tags") or []))
-        )
-        if not has_meta and best_raw < 0.20:
-            continue
-        if top_anchor_rrf > 0 and w_rrf < 0.65 * top_anchor_rrf and len(anchors_by_video) >= 1:
-            continue
-        anchors_by_video[vid] = (float(w["t"]), w_rrf)
+        weight = 1.0 + max(0.0, min(strength, 1.0)) + int(tagged) + int(exact_ocr)
+        anchors_by_video[vid] = (hit, weight)
         if len(anchors_by_video) >= 3:
             break
-    if not anchors_by_video and anchor_windows:
-        w0 = anchor_windows[0]
-        anchors_by_video[w0["video_id"]] = (float(w0["t"]), float(w0["rrf"]))
 
     on_stage("ranking", f"Stage 2: retrieving moments {rel} anchor (window={win_s:.0f}s)")
     stage2_windows: list[dict[str, Any]] = []
     best_v = best_t = best_o = best_c = 0.0
 
-    for vid, (t_anchor, anchor_rrf) in anchors_by_video.items():
-        anchor_weight = (anchor_rrf / top_anchor_rrf) if top_anchor_rrf > 0 else 1.0
+    max_weight = max((weight for _, weight in anchors_by_video.values()), default=1.0)
+    for vid, (anchor, weight) in anchors_by_video.items():
+        anchor_weight = weight / max_weight
+        t_anchor = _hit_time(anchor)
+        edge = _hit_end(anchor) if rel == "after" else t_anchor
         if rel == "after":
-            t_min = t_anchor + 0.1
-            t_max = t_anchor + win_s
+            t_min, t_max = edge, edge + win_s
         else:
-            t_min = max(0.0, t_anchor - win_s)
-            t_max = max(0.0, t_anchor - 0.1)
-            if t_max <= t_min and t_anchor <= 0.1:
-                continue
+            t_min, t_max = max(0.0, edge - win_s), edge
+
+        scope = dict(
+            video_id=vid,
+            include_samples=include_samples,
+            camera_id=parsed.camera_id,
+            entity_ids=parsed.entity_ids or None,
+            # Older indexes stored rounded t_start alongside the exact ms.
+            t_min=max(0.0, t_min - 0.01),
+            t_max=t_max + 0.01,
+        )
 
         if parsed.target_query:
-            target_scope = dict(
-                top_k=BRANCH_TOP_K,
-                video_id=vid,
-                video_ids=None,
-                include_samples=include_samples,
-                camera_id=parsed.camera_id,
-                entity_ids=parsed.entity_ids or None,
-                t_min=t_min,
-                t_max=t_max,
+            tv, tt, to, tc = _run_dense_branches(
+                parsed.target_query, user_id, scope=dict(scope, top_k=BRANCH_TOP_K),
             )
-            tv, tt, to, tc = _run_dense_branches(parsed.target_query, user_id, scope=target_scope, include_captions=True)
-            best_v = max(best_v, tv[0]["score"] if tv else 0.0)
-            best_t = max(best_t, tt[0]["score"] if tt else 0.0)
-            best_o = max(best_o, to[0]["score"] if to else 0.0)
-            best_c = max(best_c, tc[0]["score"] if tc else 0.0)
             target_parsed = query_split.parse_structured_query(parsed.target_query)
             boost_terms = set(target_parsed.attributes) | set(target_parsed.objects) | set(target_parsed.event_tags)
-            fused = _fuse(
-                tv,
-                tt,
-                to,
-                caption_hits=tc,
-                metadata_boost_terms=boost_terms or None,
-                fusion_window_s=min(FUSION_WINDOW_S, 6.0),
-            )
-            for w in fused:
-                w["rrf"] *= anchor_weight
-                w["temporal_relation"] = rel
-                w["anchor_ms"] = int(round(t_anchor * 1000))
-                w["structured_match"] = True
-                stage2_windows.append(w)
         else:
-            # Generic "events after/before <anchor>" -> fetch moments in the relative window ordered by proximity
-            scrolled = vector_store.scroll_moments(
-                user_id,
-                video_id=vid,
-                include_samples=include_samples,
-                camera_id=parsed.camera_id,
-                entity_ids=parsed.entity_ids or None,
-                t_min=t_min,
-                t_max=t_max,
+            # Fetch the evidence available in the time range, including OCR-only
+            # moments whose corresponding frame may have been deduplicated.
+            tv = vector_store.scroll_moments(user_id, **scope)
+            tt = vector_store.scroll_moments(
+                user_id, collection=vector_store.TEXT_COLLECTION, **scope,
+            ) if config.ENABLE_TRANSCRIPT else []
+            to = vector_store.scroll_moments(
+                user_id, collection=vector_store.OCR_COLLECTION, **scope,
+            ) if config.ENABLE_OCR else []
+            tc = vector_store.scroll_moments(user_id, collection=vector_store.CAPTION_COLLECTION, **scope)
+            boost_terms = set()
+
+        def in_range(hits: list[dict], modality: str) -> list[dict]:
+            scoped = [{**h, "modality": modality} for h in hits]
+            if rel == "after":
+                return [h for h in scoped if edge < _hit_time(h) <= t_max]
+            return [h for h in scoped if t_min <= _hit_time(h) <= _hit_end(h) < edge]
+
+        tv, tt, to, tc = (in_range(hits, mod) for hits, mod in zip(
+            (tv, tt, to, tc), ("frame", "text", "ocr", "caption"), strict=True,
+        ))
+        best_v = max(best_v, tv[0]["score"] if tv else 0.0)
+        best_t = max(best_t, tt[0]["score"] if tt else 0.0)
+        best_o = max(best_o, to[0]["score"] if to else 0.0)
+        best_c = max(best_c, tc[0]["score"] if tc else 0.0)
+        for w in _fuse(
+            tv, tt, to, caption_hits=tc, metadata_boost_terms=boost_terms,
+            fusion_window_s=min(FUSION_WINDOW_S, 6.0),
+        ):
+            w.update(
+                temporal_relation=rel, anchor_ms=round(t_anchor * 1000), structured_match=True,
+                anchor_evidence=anchor.get("text") or anchor.get("semantic_caption")
+                or ", ".join(anchor.get("event_tags") or []),
             )
-            if rel == "before":
-                scrolled.sort(key=lambda h: float(h.get("t_start", h.get("ms", 0) / 1000.0)), reverse=True)
-            for idx_rank, h in enumerate(scrolled):
-                t_val = float(h.get("t_start", h.get("ms", 0) / 1000.0))
-                dist = abs(t_val - t_anchor)
-                prox_score = anchor_weight * (1.0 / (1.0 + dist / max(1.0, win_s)))
-                win: dict[str, Any] = {
-                    "video_id": h["video_id"],
-                    "owner": h.get("user_id"),
-                    "t": t_val,
-                    "t_start": t_val,
-                    "t_end": float(h.get("t_end", t_val)),
-                    "rrf": prox_score,
-                    "blend": prox_score,
-                    "structured_match": True,
-                    "temporal_relation": rel,
-                    "anchor_ms": int(round(t_anchor * 1000)),
-                    "modalities": {"frame", "temporal"},
-                    "frame": h,
-                    "text": None,
-                    "ocr": None,
-                    "caption": None,
-                }
-                for key in ("camera_id", "entity_ids", "objects", "attributes", "event_tags", "semantic_caption"):
-                    if h.get(key):
-                        win[key] = list(h[key]) if isinstance(h[key], list) else h[key]
-                stage2_windows.append(win)
-                best_v = max(best_v, prox_score if idx_rank == 0 else best_v)
+            w["modalities"].add("temporal")
+            w["rrf"] *= anchor_weight
+            if not parsed.target_query:
+                distance = abs(w["t"] - edge)
+                w["blend"] = anchor_weight / (1.0 + distance / max(1.0, win_s))
+            stage2_windows.append(w)
 
     stage2_windows.sort(key=lambda w: float(w.get("blend", w.get("rrf", 0.0))), reverse=True)
 
@@ -604,7 +614,7 @@ def _retrieve_temporal(
         "candidates": len(stage2_windows),
         "query_type": "temporal",
         "structured_matched": bool(citations),
-        "anchor_timestamps": {vid: round(t, 2) for vid, (t, _) in anchors_by_video.items()},
+        "anchor_timestamps": {vid: _hit_time(hit) for vid, (hit, _) in anchors_by_video.items()},
         "temporal_relation": rel,
         "temporal_window_s": win_s,
     }
@@ -719,7 +729,11 @@ def _fallback_answer(citations: list[dict[str, Any]]) -> str:
     top = citations[0]
     where = f"{top['title']} at {top['timestamp']}" if top.get("title") else top["timestamp"]
     others = ", ".join(f"{c['timestamp']} [{c['n']}]" for c in citations[1:4])
-    msg = f"Closest moment: {where} [{top['n']}] (similarity {top['score']})."
+    rel = top.get("temporal_relation")
+    msg = (
+        f"Closest moment {rel} the event at {top['anchor_timestamp']}: {where} [{top['n']}]."
+        if rel else f"Closest moment: {where} [{top['n']}] (similarity {top['score']})."
+    )
     if top.get("ocr_text"):
         extract = top["ocr_text"][:240].replace("[", "(").replace("]", ")")
         msg += f' On screen: "{extract}" [{top["n"]}].'
@@ -813,6 +827,11 @@ def _build_moments(user_id: str, citations: list[dict[str, Any]]) -> list[dict]:
         m: dict[str, Any] = {"image": img, "transcript": c.get("transcript"),
                              "speaker": c.get("speaker"), "timestamp": c["timestamp"],
                              "ocr_text": c.get("ocr_text")}
+        if img and c.get("frame_ms") is not None and c["frame_ms"] != c["ms"]:
+            m["nearby_frame_s"] = c["frame_ms"] / 1000.0
+        for key in ("semantic_caption", "entity_ids", "temporal_relation", "anchor_timestamp", "anchor_evidence"):
+            if c.get(key):
+                m[key] = c[key]
         if c.get("parts"):                  # multi-part: which sub-question found it
             m["parts"] = c["parts"]
         if pad > 0:
@@ -836,16 +855,14 @@ def resolve_llm(user_id: str) -> tuple[llm.LLMConfig | None, str]:
 
 
 def _merge_parts(results: list[dict[str, Any]], found: list[int]) -> list[dict]:
-    """One citation list out of per-part retrievals: grouped by part, deduped by
-    (video, FUSION_WINDOW_S) so a moment two parts both found appears once and
-    is tagged with both, then renumbered 1..N so the [n] the model cites is the
-    card the user sees."""
-    win_ms = FUSION_WINDOW_S * 1000
+    """Reuse a citation when multiple parts found the same grounded moment."""
     out: list[dict] = []
     for pi in found:
         for c in results[pi]["citations"]:
-            dup = next((o for o in out if o["video_id"] == c["video_id"] and o.get("owner") == c.get("owner")
-                        and abs(o["ms"] - c["ms"]) <= win_ms), None)
+            dup = next((o for o in out if o["video_id"] == c["video_id"]
+                        and o.get("owner") == c.get("owner") and o["ms"] == c["ms"]
+                        and o.get("ocr_text") == c.get("ocr_text")
+                        and o.get("t_end") == c.get("t_end")), None)
             if dup is not None:
                 if pi + 1 not in dup["parts"]:
                     dup["parts"].append(pi + 1)
@@ -854,6 +871,39 @@ def _merge_parts(results: list[dict[str, Any]], found: list[int]) -> list[dict]:
     for i, c in enumerate(out, 1):
         c["n"] = i
     return out
+
+
+def _direct_search_matches(question: str, citations: list[dict]) -> list[tuple[dict, str]]:
+    """Verify literal phrase and entity matches without relying on similarity alone."""
+    if re.fullmatch(r"(?:https?://|www\.)\S+", question.strip(), re.IGNORECASE):
+        return []
+    parsed = query_split.parse_structured_query(question)
+    if parsed.query_type == "temporal":
+        return []
+    entities = set(parsed.entity_ids) if parsed.query_type == "entity" else set()
+    phrase = re.sub(r"^(?:the|an?)\s+", "", question.casefold().strip())
+    if re.match(
+        r"^(?:who|what|where|when|why|how|which|is|are|was|were|do|does|did|can|could|"
+        r"should|will|would|has|have)\b", phrase,
+    ):
+        return []
+    phrase = " ".join(re.findall(r"\w+", phrase))
+    if not phrase:
+        return []
+    matches = []
+    for citation in citations:
+        if entities:
+            found = entities.intersection(citation.get("entity_ids") or [])
+            if found and (not parsed.camera_id or citation.get("camera_id") == parsed.camera_id):
+                matches.append((citation, "Indexed entity · " + ", ".join(sorted(found))))
+            continue
+        for field, label in (("ocr_text", "OCR detected"), ("semantic_caption", "Scene caption")):
+            evidence = citation.get(field) or ""
+            words = " ".join(re.findall(r"\w+", evidence.casefold()))
+            if f" {phrase} " in f" {words} ":
+                matches.append((citation, f"{label} · {evidence}"))
+                break
+    return matches
 
 
 def _answer(result: dict[str, Any], user_id: str, cfg: llm.LLMConfig | None,
@@ -888,6 +938,25 @@ def _answer(result: dict[str, Any], user_id: str, cfg: llm.LLMConfig | None,
     # is an invention and gets stripped.
     answer = _validate_citations(
         llm.answer(result["question"], moments, cfg, opts=opts), len(moments))
+    cited = {int(n) for group in _CITE_RE.findall(answer) for n in group.split(",")}
+    if len((opts or {}).get("parts") or []) < 2:
+        uncited_matches = [
+            (c, evidence) for c, evidence in _direct_search_matches(result["question"], citations)
+            if c["n"] not in cited
+        ]
+        if uncited_matches:
+            if not cited:
+                uncited_matches = [
+                    ({**c, "n": n}, evidence) for n, (c, evidence) in enumerate(uncited_matches, 1)
+                ]
+                result["citations"] = [c for c, _ in uncited_matches]
+                answer = "Matching moments"
+            else:
+                answer += "\n\nOther matching moments"
+            for c, evidence in uncited_matches:
+                title = (c.get("title") or c["video_id"]).replace("[", "(").replace("]", ")")
+                evidence = evidence.replace("[", "(").replace("]", ")")
+                answer += f'\n- {c["timestamp"]} in {title} [{c["n"]}] · {evidence}'
     result["answer"] = answer
     result["llm_used"] = True
     result["llm_source"] = source          # "user" = their own hosted model

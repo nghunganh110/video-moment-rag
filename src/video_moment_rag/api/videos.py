@@ -31,7 +31,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 
 from .. import config, db, jobs, setup_check, storage
-from ..samples import is_sample, sample_attribution
+from ..samples import is_sample, sample_attribution, sample_questions
 from ..config import (
     ALLOWED_UPLOAD_TYPES,
     MAX_UPLOAD_MB,
@@ -266,14 +266,13 @@ def _public(row: dict) -> dict:
     # Creator credit — populated for the curated samples only (samples.py); None
     # for anything a user added, since ingest doesn't record the uploader.
     out.update(sample_attribution(row["id"]))
-    # Thumbnail for UPLOADS: they have no external still like YouTube's CDN, so
-    # the list would show an empty box forever. Point it at frame 0 (the same
-    # stored still the moment cards use) once frames exist — None while still
-    # processing so the UI shows a placeholder, not a broken image. YouTube keeps
-    # using its own CDN thumbnail (fast, free), so we skip signing one for it.
+    out["example_questions"] = sample_questions(row["id"])
+    from ..rag.search import _media_url, _thumb_url
+
+    out["media_url"] = _media_url(row, row["user_id"], row["id"])
+    # The first stored frame also serves as a preview for older saved citations.
     out["thumbnail"] = None
-    if row.get("source") != "youtube" and row.get("frame_count"):
-        from ..rag.search import _thumb_url
+    if row.get("frame_count"):
         out["thumbnail"] = _thumb_url(row["user_id"], row["id"], 0)
     return out
 

@@ -30,7 +30,7 @@
 <div class="grain" aria-hidden="true"></div>
 
 <!-- HEADER — one workspace, so there is nothing here to switch between. -->
-<header class="border-b border-line shrink-0 z-30">
+<header class="workspace-header relative border-b border-line shrink-0 z-30">
   <div class="px-4 sm:px-6 py-3 flex items-center gap-3">
     <a href="/" class="flex items-center gap-1 text-sm text-muted hover:text-ink shrink-0" title="Back to home">
       <span aria-hidden="true">←</span><span class="hidden sm:inline">Home</span>
@@ -192,21 +192,21 @@
     <!-- ① NOTHING YET — this is the whole page for a first-time user. -->
     <div id="viewAdd" class="view h-full overflow-y-auto">
       <div class="max-w-xl mx-auto px-6 py-14 text-center">
-        <h1 class="rise display text-3xl font-bold tracking-tight" style="--d:0">Add a video to get started</h1>
-        <p class="rise text-[15px] text-muted mt-3 leading-relaxed" style="--d:1">
+        <h1 class="display text-3xl font-bold tracking-tight">Add a video to get started</h1>
+        <p class="text-[15px] text-muted mt-3 leading-relaxed">
           Paste a YouTube link or drop a file in the panel on the left. It becomes
           searchable by what's <b class="text-ink">on screen</b> and by what's
           <b class="text-ink">said</b>. Ask a question and land on the exact second.
         </p>
 
-        <div class="rise mt-8 grid gap-2.5 text-left" style="--d:3">
+        <div class="mt-8 grid gap-2.5 text-left">
           <button id="focusYt" class="bg-card border border-line hover:border-coral rounded-xl px-4 py-3 text-[13.5px] transition flex items-center gap-3">
             <span class="w-7 h-7 rounded-lg bg-coral/12 text-coral2 flex items-center justify-center shrink-0">▶</span>
             <span><b class="text-ink block">Paste a YouTube link</b>
             <span class="text-muted text-[12px]">Fastest. Nothing to upload.</span></span>
           </button>
-          <button id="focusDrop" class="bg-card border border-line hover:border-coral rounded-xl px-4 py-3 text-[13.5px] transition flex items-center gap-3">
-            <span class="w-7 h-7 rounded-lg bg-coral/12 text-coral2 flex items-center justify-center shrink-0">⤴</span>
+          <button id="focusDrop" class="bg-card border border-line hover:border-coral rounded-xl px-4 py-3 text-[13.5px] transition flex flex-col items-center text-center gap-2">
+            <span aria-hidden="true" class="w-7 h-7 rounded-lg bg-coral/12 text-coral2 grid place-items-center leading-none">⤴</span>
             <span><b class="text-ink block">Upload your own file</b>
             <span class="text-muted text-[12px]">Several at once is fine.
               <!-- The cap, stated where a first-time user actually is: they meet
@@ -217,7 +217,7 @@
 
         <!-- No video to hand? Send them to /demo rather than putting the sample
              into this workspace — the workspace holds only what YOU add. -->
-        <div id="sampleHatch" class="rise mt-8 pt-6 border-t border-line" style="--d:5">
+        <div id="sampleHatch" class="mt-8 pt-6 border-t border-line">
           <p class="text-[13px] text-muted">No video handy?</p>
           <a href="/demo" class="inline-block mt-2 text-[13.5px] font-semibold text-coral2 hover:text-coral underline decoration-line">
             Try it on the pre-indexed sample talk →
@@ -239,11 +239,9 @@
       </div>
     </div>
 
-    <!-- ③ ASK — centred until there's an answer, then the answer takes the room.
-         The WHOLE pane is one scroll region: the question box scrolls away with
-         the answer, and the wheel works wherever the pointer is, instead of only
-         over a nested scroller under a pinned header. -->
-    <div id="viewAsk" class="view h-full flex-col min-h-0 overflow-y-auto">
+    <!-- Ask and review earlier grounded answers in the same workspace. -->
+    <div id="viewAsk" class="view h-full flex-col min-h-0">
+      <div id="answer" role="region" aria-label="Questions and answers" tabindex="0" class="px-5"></div>
       <div id="askTop" class="px-5 pt-6 pb-4">
         <div id="askHead" class="text-center mb-5">
           <!-- One line, whatever is checked. Static on purpose: a headline that
@@ -285,22 +283,25 @@
           </div>
           <div id="scopeNote" class="text-[11.5px] text-muted mt-2 text-center"></div>
           <div id="starters" class="flex flex-wrap gap-2 justify-center mt-4"></div>
+          <div id="threadActions" class="hidden flex justify-end items-center gap-3 mt-2">
+            <span id="threadStatus" class="text-xs text-coral2" role="status"></span>
+            <button id="newSession" type="button" class="chip shrink-0 disabled:opacity-50">New session</button>
+          </div>
         </div>
       </div>
-      <div id="answer" class="px-5 pb-8"></div>
     </div>
   </section>
 </main>
 
 <!-- PLAYER MODAL -->
-<div id="modal" class="hidden fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-  <div class="bg-card w-full max-w-5xl rounded-2xl overflow-hidden shadow-2xl max-h-[92vh] flex flex-col fade-in">
+<div id="modal" role="dialog" aria-modal="true" aria-labelledby="mTitle" class="hidden fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+  <div class="player-dialog w-full max-w-5xl rounded-2xl overflow-hidden shadow-2xl max-h-[92vh] flex flex-col">
     <div class="flex items-start justify-between gap-3 px-4 py-2.5 border-b border-line">
       <div class="min-w-0">
         <div id="mTitle" class="text-sm font-semibold leading-snug truncate">Moment</div>
         <div id="mMeta" class="text-xs text-muted mt-0.5"></div>
       </div>
-      <button id="mClose" class="shrink-0 w-8 h-8 rounded-full hover:bg-paper2 flex items-center justify-center text-muted text-lg">✕</button>
+      <button id="mClose" aria-label="Close player" class="shrink-0 w-8 h-8 rounded-full hover:bg-paper2 flex items-center justify-center text-muted text-lg">✕</button>
     </div>
     <div class="flex flex-col md:flex-row min-h-0 flex-1 overflow-hidden">
       <div class="md:flex-1 flex flex-col min-w-0">
@@ -310,12 +311,13 @@
           <div class="text-xs text-muted">
             <div id="mFrameLabel" class="font-semibold text-ink mb-0.5">Matched frame</div>
             <span id="mFrameDesc"></span>
-            <a id="mOut" href="#" target="_blank" class="text-coral2 font-semibold hover:text-coral block mt-1">Open on source ↗</a>
+            <span id="mTranscriptHint" class="hidden block">Select a transcript line to jump to it.</span>
+            <a id="mOut" target="_blank" rel="noopener" class="hidden text-coral2 font-semibold hover:text-coral block mt-1">Open on source ↗</a>
           </div>
         </div>
       </div>
       <!-- Synced transcript: active line follows playback, click a line to jump -->
-      <div id="transcriptWrap" class="md:w-80 shrink-0 border-t md:border-t-0 md:border-l border-line flex flex-col min-h-0">
+      <div id="transcriptWrap" class="hidden md:w-80 shrink-0 border-t md:border-t-0 md:border-l border-line flex flex-col min-h-0">
         <div class="px-4 py-2 text-[11px] uppercase tracking-wider text-muted font-semibold border-b border-line shrink-0">Transcript · click a line to jump</div>
         <div id="transcriptPanel" class="overflow-y-auto p-2 grow min-h-[120px] max-h-[40vh] md:max-h-none"></div>
       </div>

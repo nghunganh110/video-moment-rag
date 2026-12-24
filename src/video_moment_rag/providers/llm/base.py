@@ -21,12 +21,14 @@ from ..registry import llm_preset, llm_provider_key
 NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 
 SYSTEM = (
-    "You answer a user's question about a video using the numbered moments "
+    "You answer a user's question or search request about a video using the numbered moments "
     "provided as your evidence. Each moment has a timestamp and may include a "
-    "video FRAME (what was shown on screen) and/or a TRANSCRIPT excerpt (what was "
-    "said out loud). Use BOTH kinds of evidence: for a question about what someone "
+    "video FRAME, on-screen OCR, scene caption, indexed entity metadata, and/or a "
+    "TRANSCRIPT excerpt (what was said out loud). For a question about what someone "
     "SAID or talked about, read the transcript text; for a question about what is "
-    "SHOWN, read the frame. A moment may also carry CONTEXT — what was said just "
+    "SHOWN, verify the OCR against the frame at the same timestamp. Prefer clearly legible "
+    "characters in the frame when OCR disagrees, especially for code and numbers. A nearby "
+    "frame at a different timestamp gives context only. A moment may also carry CONTEXT — what was said just "
     "before/after the matched excerpt, or while a frame was on screen. Treat context "
     "as part of that moment: use it, and cite the same [n].\n"
     "Rules:\n"
@@ -34,7 +36,7 @@ SYSTEM = (
     "one-line direct answer, then explain in short paragraphs — ONE paragraph per "
     "distinct point. Keep it focused, don't pad. No preamble, don't restate the "
     "question.\n"
-    "2. Cite a moment [n] ONLY when that moment's frame or transcript actually "
+    "2. Cite a moment [n] ONLY when that moment's evidence actually "
     "supports the specific sentence. NEVER attach a citation to a moment that "
     "doesn't contain what you're claiming — a wrong citation is worse than none. A "
     "general statement of what the video is broadly about (e.g. from its title, or "
@@ -55,14 +57,17 @@ SYSTEM = (
     "actually address what was asked (see rule 5). Do NOT invent SPECIFIC facts, "
     "quotes, numbers, opinions or claims that aren't in the moments — if a specific "
     "detail isn't shown or said in a moment, don't state it, and don't cite one.\n"
-    "5. STAY TRUE TO THE QUESTION. First judge whether the moments actually ADDRESS "
-    "WHAT THE USER ASKED — not merely whether they come from the video. If none of "
-    "the moments address the question, reply with ONE sentence that you couldn't "
-    "find it in the video(s) and STOP — do NOT substitute a general summary of the "
-    "video instead. Answer only when at least one moment genuinely speaks to the "
-    "question; a partial but on-topic match is still worth answering. (If the "
-    "'question' is not a real question — e.g. a bare URL or gibberish — say you "
-    "couldn't find an answer rather than summarizing.)\n"
+    "5. TREAT KEYWORDS, NOUN PHRASES, AND ENTITY SEARCHES AS REQUESTS TO LOCATE "
+    "MOMENTS. A query such as 'checkout payment desk', 'the person carrying a "
+    "red bag', or 'all appearances of person #102' is valid with or without a "
+    "question mark. State where the target appears and cite every supplied moment "
+    "that actually matches it. Cite direct matches in the frame, OCR, caption, "
+    "transcript, or entity metadata. For example, if moment [2] contains the "
+    "on-screen text 'CHECKOUT PAYMENT DESK', report its timestamp and cite [2]. "
+    "Answer a partial match when it genuinely addresses part of the request. "
+    "If the input is a bare URL or gibberish, or no moment addresses the request, "
+    "say in one sentence that you couldn't find it and stop. Never substitute "
+    "a general video summary.\n"
     "6. SPEAKER ATTRIBUTION — only for moments tagged 'speaker: <name>'; attribute "
     "that moment's point to that exact person by name. NEVER invent a name or write "
     "a placeholder like \"Unnamed Speaker\"; don't attribute untagged moments to "
@@ -170,14 +175,13 @@ def intro(question: str, moments: list[dict], parts: list[str] | None = None,
     and the indexes of any part that found nothing worth showing."""
     n = len(moments)
     text = (
-        f"QUESTION: {question}\n\n"
-        f"Answer this question using the {n} moments below (numbered 1 to {n}). "
-        "Each has a timestamp and a video frame and/or a transcript excerpt. If "
-        "the question is about what was said, use the transcript text. Give a "
-        "direct answer grounded in the relevant moment(s), cited as [n]. FIRST check "
-        "the moments actually ADDRESS the question — if none do, reply with ONE "
-        "sentence that you couldn't find it and STOP; do NOT summarize the video "
-        "instead."
+        f"REQUEST: {question}\n\n"
+        f"Use the {n} numbered moments below. For a keyword, noun phrase, or "
+        "entity search, give the timestamps of all matching moments and cite "
+        "each with [n]. Use the frame and on-screen OCR for visible evidence "
+        "and the transcript for speech. For a question, answer it directly with "
+        "citations. If none of the moments address the request, say you couldn't "
+        "find it in one sentence."
     )
     if parts and len(parts) > 1:
         listed = "\n".join(f"  {i}) {p}" for i, p in enumerate(parts, 1))
@@ -223,8 +227,18 @@ def label(i: int, m: dict) -> str:
         line += f' transcript: "{m["transcript"]}"'
     if m.get("ocr_text"):
         line += f' on-screen OCR: "{m["ocr_text"]}"'
+    if m.get("semantic_caption"):
+        line += f' scene caption: "{m["semantic_caption"]}"'
+    if m.get("entity_ids"):
+        line += f' indexed entities: {", ".join(m["entity_ids"])}'
+    if m.get("temporal_relation") and m.get("anchor_timestamp"):
+        line += f' {m["temporal_relation"]} the anchor at {m["anchor_timestamp"]}'
+        if m.get("anchor_evidence"):
+            line += f' (anchor evidence: "{m["anchor_evidence"]}")'
     if m.get("image") is None:
         line += " (no frame)"
+    elif m.get("nearby_frame_s") is not None:
+        line += f' (nearby frame at {m["nearby_frame_s"]:.3f}s)'
     # CONTEXT_PAD_S: the speech around the moment — indented under [i] so it reads
     # as part of this moment, not as a new one.
     for where, text in m.get("context") or []:

@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import queue
 import threading
+import time
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -107,6 +108,7 @@ def _sync_demo_session(rows: list[dict]) -> None:
 
 class NewSession(BaseModel):
     title: str = "New session"
+    copy_videos_from: str | None = None
 
 
 class Rename(BaseModel):
@@ -127,19 +129,20 @@ def list_sessions(uid: str = Depends(user_id)):
 @router.post("", status_code=201, dependencies=[Depends(require_auth)])
 def new_session(req: NewSession, uid: str = Depends(user_id)):
     title = (req.title or "").strip()[:_MAX_TITLE] or "New session"
-    # Deliberately no videos: a new session is empty until you put something in
-    # it. This is the behaviour that keeps sessions meaningfully separate.
-    row = db.create_session(f"s_{uuid.uuid4().hex}", uid, title)
+    options = {}
+    if req.copy_videos_from:
+        _require(req.copy_videos_from, uid)
+        options["copy_videos_from"] = req.copy_videos_from
+    row = db.create_session(f"s_{uuid.uuid4().hex}", uid, title, **options)
     return _session_out(row)
 
 
 @router.get("/{session_id}")
-def get_session(session_id: str, uid: str = Depends(user_id)):
+def get_session(session_id: str, include_messages: bool = True, uid: str = Depends(user_id)):
     row = _require(session_id, uid)
     videos = [_public(v) for v in db.session_videos(session_id)]
-    return {**_session_out(row),
-            "videos": videos,
-            "messages": [_message_out(m) for m in db.list_messages(session_id)]}
+    messages = db.list_messages(session_id, limit=None) if include_messages else []
+    return {**_session_out(row), "videos": videos, "messages": [_message_out(m) for m in messages]}
 
 
 @router.patch("/{session_id}", dependencies=[Depends(require_auth)])
@@ -266,18 +269,34 @@ def _answer_turn(session_id: str, req: Ask, uid: str, on_stage=None) -> dict:
             db.touch_session(session_id)
             return _message_out(row)
 
+    stages = []
+    started = time.monotonic()
+
+    def record_stage(stage: str, detail: str = "") -> None:
+        nonlocal started
+        now = time.monotonic()
+        if stages:
+            stages[-1]["ms"] = round((now - started) * 1000)
+        started = now
+        stages.append({"stage": stage, "detail": detail})
+        if on_stage:
+            on_stage(stage, detail)
+
     # A missing embedder is a broken install, not a bad question — so it must not
     # be written into the chat as if it were an answer, and it must not surface as
     # a bare 500. 503 + the fix, which is what a fresh clone needs to read.
     try:
         result = rag_search.ask(question, uid, top_k=req.top_k, video_ids=scope, agentic=req.agentic,
-                                **({"on_stage": on_stage} if on_stage else {}))
+                                on_stage=record_stage)
     except EmbedUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
     citations = result.get("citations") or []
     meta = {k: result.get(k) for k in
             ("llm_used", "abstained", "llm_source", "llm_model", "note", "parts")
             if result.get(k) is not None}
+    if stages:
+        stages[-1]["ms"] = round((time.monotonic() - started) * 1000)
+        meta["stages"] = stages
     db.add_message(session_id, "user", question)
     row = db.add_message(session_id, "assistant", result.get("answer") or "",
                          citations=citations, meta=meta)

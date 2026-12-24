@@ -8,32 +8,20 @@
  *     processing  something indexing (or all of it failed) → the stage track
  *     ask         at least one video searchable            → ask + answer
  *
- * NO SESSIONS IN THE UI. Sessions implied a memory this app doesn't have: every
- * question is retrieved and answered on its own, and history is never fed to the
- * model. So the folder-of-videos concept is gone from the surface. One session
- * still exists in the database because that is what carries the streaming stage
- * events and stores each answer with its citations (POST
- * /api/sessions/{id}/ask_stream); `boot()` keeps exactly one and pulls every
- * video the account owns into it, so nothing you indexed can become invisible.
+ * The active session stores the video selection and Q&A thread. Each question
+ * is retrieved independently. A new session carries over the video library.
  *
  * THE CHECKBOXES ARE THE SCOPE. All searchable videos are checked by default;
  * unchecking one leaves it out of the next question without deleting anything.
  * The selection persists in localStorage, because losing a curated scope on
  * reload is worse than remembering it.
  *
- * ONE ANSWER ON SCREEN. Asking replaces the last answer; there is no history
- * strip. The server still stores every turn (and never feeds prior turns to the
- * model), so nothing is lost — it just isn't surfaced as chips that looked like
- * a thread the model could follow.
- *
- * Single-user, so nothing gates this page (see ui/common.js).
  */
 let WS=null;                     // the one session: {id, videos, messages, …}
 let POLL=null, MAXMB=2048;
 let OFF=new Set();               // video ids explicitly EXCLUDED from search
 let DELETING=new Set();          // ids with a delete in flight (survives repaints)
-let SHOWN=null;                  // the answer on screen ({q, message}) or null
-let UPLOADING=0;
+let UPLOADING=0, collapsePending=false, startingSession=false;
 let GD=null;                     // Drive import config from /api/config, or null when off
 
 wireModal();
@@ -225,7 +213,9 @@ function renderSetup(s){
    vanish from a workspace that shows only one session's videos. */
 async function boot(){
   const list=(await apiJSON("/api/sessions")).sessions||[];
-  let target=list.find(s=>s.kind!=="demo");
+  let active;
+  try{ active=localStorage.getItem("ms_active_workspace"); }catch{}
+  let target=list.find(s=>s.kind!=="demo" && s.id===active) || list.find(s=>s.kind!=="demo");
   if(!target){
     target=await apiJSON("/api/sessions",{method:"POST",
       headers:{"Content-Type":"application/json"},
@@ -238,21 +228,29 @@ async function boot(){
 
 async function openWorkspace(id){
   WS=await apiJSON("/api/sessions/"+encodeURIComponent(id));
+  try{ localStorage.setItem("ms_active_workspace", id); }catch{}
+  if(ready().length) $("#addBox").open=false;
+  loadThread(WS.messages);
+  render();
+  scrollThreadToEnd();
+}
+
+async function refresh(){
+  if(!WS) return;
+  const session=WS, previous=new Set(ready().map(v=>v.id));
+  const fresh=await apiJSON(`/api/sessions/${encodeURIComponent(session.id)}?include_messages=false`);
+  if(WS!==session) return;
+  WS.videos=fresh.videos;
+  if(ready().some(v=>!previous.has(v.id))) collapsePending=true;
+  collapseAddDrawer();
   render();
 }
 
-/* NOTHING is ever added to the workspace automatically — not the sample talk,
-   not videos found in older sessions. The only way a video appears here is you
-   adding it (a URL, a file, or an identical re-upload that reuses an existing
-   index). The sample corpus lives on /demo and stays there.
-
-   Re-read the workspace and repaint. Never navigates: the view is derived, so a
-   video finishing can change the pane, but nothing else moves. */
-async function refresh(){
-  if(!WS) return;
-  const fresh=await apiJSON("/api/sessions/"+encodeURIComponent(WS.id));
-  WS.videos=fresh.videos; WS.messages=fresh.messages;
-  render();
+function collapseAddDrawer(){
+  if(collapsePending && !UPLOADING){
+    $("#addBox").open=false;
+    collapsePending=false;
+  }
 }
 
 /* ---------- the video rail ---------- */
@@ -335,13 +333,13 @@ function videoRow(v){
     ${thumb}
     <div class="min-w-0 flex-1">
       <div class="text-[12px] font-600 leading-snug line-clamp-2 text-ink">${esc(v.title||v.id)}</div>
-      <div class="text-[10.5px] ${b.c} mt-0.5 flex items-center gap-1.5 min-w-0">
-        <span class="truncate">${esc(b.label)}${pct!==null&&busy?` · ${pct}%`:""}</span>
+      <div class="text-[10.5px] ${b.c} mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
+        <span>${esc(b.label)}${pct!==null&&busy?` · ${pct}%`:""}</span>
         ${spkBadge(v)}
       </div>
       ${rail}
       ${v.status==="indexed" && v.transcript_note
-        ? `<div class="text-[10px] text-[#8a6d1a] mt-1 leading-snug line-clamp-2" title="${esc(v.transcript_note)}">⚠ ${esc(v.transcript_note)}</div>`
+        ? `<div class="text-[10px] text-[#8a6d1a] mt-1 leading-snug break-words">⚠ ${esc(v.transcript_note)}</div>`
         : ""}
     </div>
     <div class="flex flex-col gap-0.5 shrink-0">
@@ -485,7 +483,7 @@ function renderAskHead(){
 
 function renderStarters(){
   const box=$("#starters");
-  if(SHOWN || !chosen().length){ box.innerHTML=""; return; }
+  if($("#answer").hasChildNodes() || !chosen().length){ box.innerHTML=""; return; }
   // The first one works on ANY video, so a first click can't come back empty.
   const S=["What is this video about?","Show me a diagram","What's on the busiest slide?"];
   box.innerHTML=S.map(s=>`<span class="chip">${esc(s)}</span>`).join("");
@@ -515,31 +513,19 @@ function askedBlock(q){
   </div>`;
 }
 
-function renderStages(done){
-  const box=$("#stages"); if(!box) return;
-  box.innerHTML=ASK_STAGES.map((s,i)=>{
-    const busy = i===ASK_STAGES.length-1 && !done;
-    return `<div class="flex items-center gap-2 ${busy?"":"opacity-60"}">
+function stageRows(stages, done){
+  return stages.map((s,i)=>{
+    const busy = i===stages.length-1 && !done;
+    return `<div class="flex items-start gap-2">
       <span class="w-4 flex justify-center shrink-0">${busy?'<span class="dotPulse"></span>':'<span class="text-[#1f7a43] text-[11px]">✓</span>'}</span>
-      <span class="text-[12.5px] ${busy?"text-ink font-600":"text-muted"}">${esc(s.label)}</span>
-      ${s.detail?`<span class="text-[11px] text-muted truncate">· ${esc(s.detail)}</span>`:""}
+      <div class="min-w-0">
+        <div class="text-[12.5px] ${busy?"text-ink font-600":"text-muted"}">${esc(STAGE_WORDS[s.stage]||s.stage)}</div>
+        ${s.detail?`<div class="text-[11px] text-muted break-words">${esc(s.detail)}</div>`:""}
+      </div>
       ${s.ms!=null?`<span class="text-[11px] text-muted ml-auto tabular-nums shrink-0">${(s.ms/1000).toFixed(1)}s</span>`:""}
     </div>`;
   }).join("");
 }
-
-function clearAnswer(){
-  SHOWN=null;
-  $("#answer").innerHTML="";
-  $("#askHead").classList.remove("hidden");
-  document.body.dataset.ans="0";
-  askTop();
-}
-
-/* The pane scrolls as one, so its scroll position now OUTLIVES a content swap.
-   Every swap has to put it back at the top, or a new answer arrives already
-   scrolled past — the old nested scroller reset itself for free. */
-function askTop(){ const v=$("#viewAsk"); if(v) v.scrollTop=0; }
 
 /* Ask over SSE so the stage list is live. fetch + a stream reader, not
    EventSource, because the question travels in a POST body. Falls back to the
@@ -571,11 +557,11 @@ async function askStreaming(q){
         const now=performance.now();
         if(ASK_STAGES.length) ASK_STAGES[ASK_STAGES.length-1].ms=now-started;
         started=now;
-        ASK_STAGES.push({label:STAGE_WORDS[ev.stage]||ev.stage, detail:ev.detail||"", ms:null});
-        renderStages(false);
+        ASK_STAGES.push({stage:ev.stage, detail:ev.detail||"", ms:null});
+        $("#stages").innerHTML=stageRows(ASK_STAGES,false);
       }else if(ev.type==="done"){
         if(ASK_STAGES.length) ASK_STAGES[ASK_STAGES.length-1].ms=performance.now()-started;
-        renderStages(true); out=ev;
+        out=ev;
       }else if(ev.type==="error"){ err=ev.detail||"The server couldn't answer that."; }
     }
   }
@@ -592,72 +578,118 @@ qEl.addEventListener("blur",ghostSync);
 qEl.addEventListener("keydown",e=>{ if(e.key==="Enter"&&!e.shiftKey){ e.preventDefault(); send(); }});
 $("#go").onclick=send;
 
+const thread=$("#answer");
 let _sending=false;
+
+function updateThread(){
+  const hasTurns=thread.hasChildNodes();
+  document.body.dataset.ans=hasTurns?"1":"0";
+  $("#askHead").classList.toggle("hidden",hasTurns);
+  $("#threadActions").classList.toggle("hidden",!hasTurns);
+  renderStarters();
+}
+function scrollThreadToEnd(){
+  thread.scrollTop=thread.scrollHeight;
+}
+function addTurn(question){
+  const turn=document.createElement("article");
+  turn.className="ans max-w-3xl mx-auto py-5";
+  turn.innerHTML=askedBlock(question);
+  thread.append(turn);
+  return turn;
+}
+function loadThread(messages){
+  thread.replaceChildren();
+  let turn=null;
+  for(const message of messages||[]){
+    if(message.role==="user"){
+      turn=addTurn(message.content);
+    }else if(message.role==="assistant" && turn){
+      renderAnswer(turn,message);
+      turn=null;
+    }
+  }
+  updateThread();
+}
+function renderAnswer(turn,m,liveStages=[]){
+  const cites=(m.citations||[]).map(c=>{
+    const video=vids().find(v=>v.id===c.video_id);
+    if(!video) return c;
+    const moment={...c, media_url:video.media_url||c.media_url};
+    return !thumbOf(moment) && video.thumbnail
+      ? {...moment, preview:video.thumbnail, preview_only:true} : moment;
+  });
+  const note=m.meta?.note, parts=m.meta?.parts||[], stages=m.meta?.stages||liveStages;
+  turn.insertAdjacentHTML("beforeend",`
+    <div class="prose-body text-[15px]">${renderMarkdown(m.content)}</div>
+    ${parts.length>1 ? partsLine(parts) : ""}
+    ${note?`<p class="text-[11px] text-muted mt-2">${esc(note)}</p>`:""}
+    ${cites.length?`<div class="mt-6">${momentGroups(cites,m.content,"sm:grid-cols-2 xl:grid-cols-3 gap-3")}</div>`:""}
+    ${stages.length?`<details class="answer-trace mt-4 bg-card border border-line rounded-xl">
+      <summary class="px-3 py-2 text-[12.5px] font-semibold">How this answer was built</summary>
+      <div class="px-3 pb-3 space-y-2">${stageRows(stages,true)}</div>
+    </details>`:""}`);
+  turn.querySelectorAll(".source, .cite").forEach(el=>{
+    el.onclick=()=>openMoment(cites,+el.dataset.n);
+  });
+}
+
 async function send(){
   const q=qEl.value.trim();
-  if(!q || !WS || _sending) return;
+  if(!q || !WS || _sending || startingSession) return;
   if(!chosen().length){ renderAskHead(); return; }
   _sending=true;
   qEl.value=""; autogrow(); ghostSync();
   $("#go").disabled=true; $("#go").classList.add("busy");
-  $("#askHead").classList.add("hidden");
-  $("#starters").innerHTML="";
-  document.body.dataset.ans="1";
+  $("#newSession").disabled=true;
   ASK_STAGES=[];
-  $("#answer").innerHTML=`
-    <div class="ans max-w-3xl mx-auto pt-2">
-      ${askedBlock(q)}
-      <div id="stages" class="bg-card border border-line rounded-2xl p-4 space-y-2.5 mb-5"></div>
-      <div class="space-y-3">
-        <div class="shimmer h-4 w-2/3 rounded"></div>
-        <div class="shimmer h-4 w-full rounded"></div>
-        <div class="shimmer h-4 w-4/6 rounded"></div>
-      </div>
-    </div>`;
-  askTop();
+  const turn=addTurn(q);
+  turn.insertAdjacentHTML("beforeend",`
+    <div class="turn-pending" aria-live="polite">
+      <div id="stages" class="bg-card border border-line rounded-2xl p-4 space-y-2.5">Starting search…</div>
+    </div>`);
+  updateThread();
+  scrollThreadToEnd();
   try{
     const d=await askStreaming(q);
-    SHOWN={q, message:d.message};
-    renderAnswer();
-    refresh();                      // picks up the stored turn
+    turn.querySelector(".turn-pending").remove();
+    renderAnswer(turn,d.message,ASK_STAGES);
+    const pane=thread.getBoundingClientRect();
+    const position=turn.getBoundingClientRect();
+    if(position.top>=pane.top && position.top<=pane.bottom){
+      thread.scrollTop+=position.top-pane.top;
+    }
   }catch(e){
-    SHOWN=null;
-    $("#answer").innerHTML=`<div class="ans max-w-3xl mx-auto pt-2">
-      ${askedBlock(q)}
-      <div class="bg-[#fbf2d8] border border-[#e7c46a] rounded-2xl p-4">
-        <div class="text-[13px] font-600 text-[#8a6d1a] mb-1">Couldn't answer that</div>
-        <p class="text-[13px] text-[#6b5a1a] leading-relaxed">${esc(e.message)}</p>
-      </div></div>`;
-    $("#askHead").classList.remove("hidden");
+    const pending=turn.querySelector(".turn-pending");
+    if(pending) pending.textContent=`Couldn't answer that. ${e.message}`;
   }finally{
     _sending=false;
+    $("#newSession").disabled=false;
     $("#go").disabled=false; $("#go").classList.remove("busy");
   }
 }
 
-function renderAnswer(){
-  if(!SHOWN){ clearAnswer(); return; }
-  document.body.dataset.ans="1";
-  $("#askHead").classList.add("hidden");
-  const m=SHOWN.message, cites=m.citations||[], note=(m.meta||{}).note, parts=(m.meta||{}).parts||[];
-  // typeof guard: a cached older common.js has no partsLine, and the answer must
-  // still render without the "searched as" line.
-  const searched = (parts.length>1 && typeof partsLine==="function") ? partsLine(parts) : "";
-  $("#answer").innerHTML=`
-    <div class="ans max-w-3xl mx-auto pt-2">
-      ${askedBlock(SHOWN.q)}
-      <div class="prose-body text-[15px]">${renderMarkdown(m.content)}</div>
-      ${searched}
-      ${note?`<p class="text-[11px] text-muted mt-2">${esc(note)}</p>`:""}
-      ${cites.length?`
-        <div class="text-[11px] uppercase tracking-wider text-muted font-semibold mt-6 mb-2">Moments</div>
-        <div class="grid sm:grid-cols-2 xl:grid-cols-3 gap-3">${cites.map((c,i)=>momentCard(c,i)).join("")}</div>`:""}
-      <button id="askAgain" class="mt-7 text-[12.5px] text-muted hover:text-ink underline decoration-line">Ask something else</button>
-    </div>`;
-  $$("#answer .source, #answer .cite").forEach(el=>
-    el.onclick=()=>openMoment(cites,+el.dataset.n));
-  $("#askAgain").onclick=()=>{ clearAnswer(); renderStarters(); qEl.focus(); };
-}
+$("#newSession").onclick=async()=>{
+  if(!WS || _sending || startingSession || UPLOADING) return;
+  startingSession=true;
+  $("#newSession").disabled=true;
+  $("#go").disabled=true;
+  $("#threadStatus").textContent="";
+  try{
+    const session=await apiJSON("/api/sessions",{method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({title:"Workspace", copy_videos_from:WS.id})});
+    await openWorkspace(session.id);
+    schedulePoll();
+    qEl.value=""; autogrow(); qEl.focus();
+  }catch(e){
+    $("#threadStatus").textContent=`Couldn't start a new session. ${e.message}`;
+  }finally{
+    startingSession=false;
+    $("#newSession").disabled=false;
+    $("#go").disabled=false;
+  }
+};
 
 /* ---------- polling ---------- */
 function schedulePoll(){
@@ -843,7 +875,7 @@ async function uploadAll(files){
   for(const f of files){
     if(overLimit(f.size)){
       $("#ingestStatus").textContent=tooBig(f.name, f.size);
-      UPLOADING--; continue;
+      UPLOADING--; collapseAddDrawer(); continue;
     }
     const id="up"+Math.random().toString(36).slice(2,8);
     $("#upList").insertAdjacentHTML("beforeend",
@@ -877,7 +909,7 @@ async function uploadAll(files){
       row.querySelector("[data-pct]").textContent="failed";
       row.querySelector("[data-pct]").className="text-coral2";
       $("#ingestStatus").textContent="Upload failed: "+e.message;
-    }finally{ UPLOADING--; }
+    }finally{ UPLOADING--; collapseAddDrawer(); }
   }
 }
 

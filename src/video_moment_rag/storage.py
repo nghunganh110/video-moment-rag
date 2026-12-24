@@ -184,8 +184,20 @@ def get_bytes(key: str) -> bytes:
     if STORAGE_PROVIDER == "local":
         return (DATA / key).read_bytes()
     if STORAGE_PROVIDER == "gcp_native":
-        return _gcs_bucket().blob(key).download_as_bytes()
-    resp = _s3().get_object(Bucket=STORAGE_BUCKET, Key=key)
+        from google.api_core.exceptions import NotFound
+
+        try:
+            return _gcs_bucket().blob(key).download_as_bytes()
+        except NotFound as exc:
+            raise FileNotFoundError(key) from exc
+    from botocore.exceptions import ClientError
+
+    try:
+        resp = _s3().get_object(Bucket=STORAGE_BUCKET, Key=key)
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] in {"404", "NoSuchKey", "NotFound"}:
+            raise FileNotFoundError(key) from exc
+        raise
     return resp["Body"].read()
 
 

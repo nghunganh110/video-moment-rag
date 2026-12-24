@@ -28,6 +28,11 @@ class Frame:
     jpeg: bytes    # downscaled JPEG, ready for CLIP + thumbnail upload
 
 
+def nearest_frame(frame_times: list[tuple[int, int]], ms: int) -> tuple[int, int] | None:
+    """Return (index, timestamp) for the closest stored frame, preferring earlier ties."""
+    return min(frame_times, key=lambda f: (abs(f[1] - ms), f[1], f[0]), default=None)
+
+
 def _split_mjpeg(stream: bytes) -> list[bytes]:
     """Split a concatenated MJPEG byte stream into individual JPEG images."""
     frames: list[bytes] = []

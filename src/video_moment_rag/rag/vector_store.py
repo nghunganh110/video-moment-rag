@@ -25,6 +25,7 @@ from typing import Any, Iterable
 import numpy as np
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as qm
+from qdrant_client.http.exceptions import UnexpectedResponse
 
 from ..config import (
     CAPTION_COLLECTION,
@@ -60,6 +61,12 @@ def client() -> QdrantClient:
 
 def point_id(video_id: str, frame_idx: int) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{video_id}:{frame_idx}"))
+
+
+def _missing_collection(exc: Exception, collection: str) -> bool:
+    if isinstance(exc, UnexpectedResponse):
+        return exc.status_code == 404
+    return isinstance(exc, ValueError) and str(exc) == f"Collection {collection} not found"
 
 
 def _structured_conditions(
@@ -301,7 +308,7 @@ def search(vector: np.ndarray, user_id: str, *, top_k: int,
     except Exception as exc:
         # Empty deployment (collection not created yet) is a "no results"
         # situation, not a 500 — the UI shows "no moments found".
-        if "doesn't exist" in str(exc) or "Not found" in str(exc):
+        if _missing_collection(exc, IMAGE_COLLECTION):
             return []
         raise
     return [{"score": float(h.score), **(h.payload or {})} for h in hits]
@@ -404,7 +411,7 @@ def _search_language(collection: str, vector: np.ndarray, user_id: str, *, top_k
             ),
         ).points
     except Exception as exc:
-        if "doesn't exist" in str(exc) or "Not found" in str(exc):
+        if _missing_collection(exc, collection):
             return []
         raise
     return [{"score": float(h.score), **(h.payload or {})} for h in hits]
@@ -440,7 +447,7 @@ def scroll_moments(
             limit=limit,
         )
     except Exception as exc:
-        if "doesn't exist" in str(exc) or "Not found" in str(exc):
+        if _missing_collection(exc, collection):
             return []
         raise
     out = [{"score": 1.0, **(p.payload or {})} for p in points if p.payload]
@@ -487,10 +494,7 @@ def fetch_chunks(user_id: str, video_id: str) -> list[dict[str, Any]]:
 
 
 def frame_times(user_id: str, video_id: str) -> list[tuple[int, int]]:
-    """[(idx, ms)] for every stored frame of a video — so a text-only ('said')
-    moment can borrow the picture nearest its timestamp instead of showing an
-    empty box (uploads have no YouTube thumbnail to fall back on). Empty if the
-    video has no frames."""
+    """Return the indices and timestamps of stored frames for citation previews."""
     try:
         points, _ = client().scroll(
             collection_name=IMAGE_COLLECTION,

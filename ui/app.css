@@ -172,6 +172,8 @@ body[data-view="ask"]        #viewAsk{display:flex}
  * so it becomes an overlay drawer toggled from the header. */
 #side{display:flex}
 @media (max-width:767px){
+  .workspace-header #setupWrap{position:static}
+  .workspace-header #setupPop{inset-inline:1rem;top:100%;width:auto;max-width:none;max-height:55dvh;overflow:auto}
   #side{position:fixed;left:0;right:0;top:57px;bottom:0;z-index:40;display:none;
     width:auto;border-right:0;box-shadow:0 10px 40px rgba(30,27,22,.12)}
   body[data-side="open"] #side{display:flex}
@@ -203,26 +205,26 @@ body[data-view="ask"]        #viewAsk{display:flex}
 .stage[data-on="now"] .nm{color:#E8472B;font-weight:700}
 .stage[data-on="done"] .nm{color:#1f7a43}
 
-/* ── Answer (page 3) ───────────────────────────────────────────────────────
- * One answer on screen at a time — asking again replaces it. It fades in so the
- * swap reads as a new result rather than a flicker.                          */
-#answer .ans{animation:fi .45s ease both}
-
-/* With nothing asked yet the search sits in the MIDDLE of its column — without
- * this the page is a few controls under the header and several hundred pixels
- * of nothing, which read as broken rather than empty. There is nothing to
- * scroll in that state, so askTop simply takes the height.
- *
- * Once an answer exists, #viewAsk is ONE scroll region and BOTH children take
- * their natural height: the question box scrolls up out of the way with the
- * answer. It used to be a pinned header above a nested #answer scroller, which
- * meant the wheel did nothing unless the pointer happened to be over the answer,
- * and the tallest thing on screen scrolled inside the shortest box.
- * body[data-ans] is set by renderAnswer.                                      */
+/* Keep the composer in reach while the thread scrolls. */
 body[data-ans="0"] #askTop{flex:1 1 auto;display:flex;flex-direction:column;justify-content:center}
-body[data-ans="0"] #answer{flex:0 0 auto}
-body[data-ans="1"] #askTop,
-body[data-ans="1"] #answer{flex:0 0 auto}
+body[data-ans="0"] #answer{display:none}
+body[data-ans="1"] #answer{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+body[data-ans="1"] #askTop{flex:none;border-top:1px solid #e7decf;padding-block:.75rem}
+#scopeNote:empty,#starters:empty{display:none}
+#answer .ans + .ans{border-top:1px solid #e7decf}
+#answer .source{opacity:1;animation:none}
+#examples .chip{color:#332c22;background:#fff;border-color:#a29584;font-weight:600}
+#examples .chip:focus-visible{outline:2px solid #b82c14;outline-offset:2px}
+.demo-query::placeholder{color:#51483e;opacity:1}
+@media (max-width:639px){
+  .demo-nav #llmBadge{display:none}
+  .demo-nav #navAuth{margin-inline-start:auto;white-space:nowrap}
+}
+.moment-group + .moment-group{margin-top:1.5rem}
+.answer-trace summary{cursor:pointer}
+.player-dialog{background:#fff;animation:player-open .18s ease-out both}
+@keyframes player-open{from{transform:translateY(6px)}to{transform:translateY(0)}}
+.player-status{height:100%;display:grid;place-items:center;padding:1rem;color:#fff;text-align:center}
 
 /* ── Sign-in sheet ─────────────────────────────────────────────────────────
  * A sheet from the bottom on phones, a centred card on desktop.              */

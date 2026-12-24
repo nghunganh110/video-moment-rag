@@ -11,10 +11,6 @@
  */
 let CITES=[], SAMPLE_IDS=[], SAMPLE_NAME="the video";
 
-/* Same hero treatment as the landing page: the coral words write themselves in
-   behind a nib, then sign off with the underline. .ink is what gets uncovered. */
-const UNDERLINE = `<svg viewBox="0 0 320 14" preserveAspectRatio="none"><path d="M4 9C70 3 154 2 316 6"/></svg>`;
-
 /* YouTube titles carry a channel/chapter tail after a pipe or dash that adds
    nothing here, and a 60-character headline in Fraunces 5xl is a wall. Trim to
    the first clause and cut on a word boundary. */
@@ -24,20 +20,9 @@ function shortName(t){
   return s || String(t||"the video");
 }
 
-/* The headline names the video it will answer about — "this video" told you
-   nothing you couldn't already see. The written-in coral phrase stays on the
-   fixed words: .mark is white-space:nowrap and its nib and underline are sized
-   to one line, so a wrapping title can't carry the pen. The name sits on its
-   own line at a size that survives a long one. */
 function writeTitle(name){
-  const pen = `<span class="word" style="--i:1"><span class="mark text-coral"><span class="ink">hard question</span><i class="nib" aria-hidden="true"></i>${UNDERLINE}</span></span>`;
-  $("#heroTitle").innerHTML =
-    `<span class="word" style="--i:0">Ask a</span> ${pen}<br>`
-    + `<span class="word block text-2xl sm:text-3xl mt-3 text-muted font-semibold leading-snug" style="--i:2">`
-    + `about <span class="text-ink">“${esc(name)}”</span></span>`;
+  $("#heroVideoName").textContent=`“${name}”`;
 }
-/* Written once, by loadSample() below, so the pen doesn't run twice: the h1's
-   min-h holds its place for the one request it takes to learn the name. */
 
 wireModal();
 wireNav();   // top-right → the workspace
@@ -58,11 +43,7 @@ wireNav();   // top-right → the workspace
 
 /* ---------- the video in the hero ----------
    The headline, the frame and the caption under it ARE the sample corpus — read
-   from /api/videos rather than hardcoded, so swapping src/samples.py changes
-   this page with no edit here. The still is the video's own YouTube thumbnail.
-
-   maxresdefault is the clean 16:9 frame but doesn't exist for every video;
-   hqdefault always does, so it's the fallback. */
+   from /api/videos. */
 const ytOf = v => (v && v.id || "").startsWith("yt_") ? v.id.slice(3) : null;
 
 /* Nothing to play until /api/videos names the sample, so the still starts inert
@@ -118,63 +99,51 @@ function renderSource(v){
   }
 
   const all = videos || [];
-  const samples = all.filter(v => v.is_sample);
-  const shown = samples.length ? samples : all.filter(v => v.status === "indexed");
-  SAMPLE_IDS = shown.filter(v => v.status === "indexed").map(v => v.id);
-  if (!shown.length) {
+  const indexed = all.filter(v => v.status === "indexed");
+  const v = indexed.find(v => v.is_sample) || indexed[0] || all.find(v => v.is_sample);
+  if (!v) {
     writeTitle("the sample");
     name.textContent = "No indexed video yet";
     sub.textContent = "Upload a video in the workspace or enable sample seeding.";
     return;
   }
 
-  // Identity: the headline, the still and the caption.
-  const v = shown[0], yid = ytOf(v);
-  SAMPLE_NAME = shortName(v.title || v.id);
+  const yid=ytOf(v);
+  SAMPLE_NAME=shortName(v.title||v.id);
   writeTitle(SAMPLE_NAME);
-  if (yid) {
-    img.src = `https://img.youtube.com/vi/${encodeURIComponent(yid)}/maxresdefault.jpg`;
-    img.onerror = () => { img.onerror = null; img.src = `https://img.youtube.com/vi/${encodeURIComponent(yid)}/hqdefault.jpg`; };
-  } else {
-    img.src = v.thumbnail || `/api/frame/${encodeURIComponent(v.id)}/000000.jpg?u=${encodeURIComponent(v.owner || "default")}`;
+  if(v.thumbnail || yid){
+    img.src=yid ? `https://img.youtube.com/vi/${encodeURIComponent(yid)}/hqdefault.jpg` : v.thumbnail;
+    img.alt=v.title||v.id;
   }
-  img.alt=v.title||v.id;
+  const status=statusBadge(v);
   name.textContent=v.title||v.id;
-  // Say what state it's in rather than implying it's ready: a sample that is
-  // still embedding can't answer, and the badge is the only place that shows.
-  const b=statusBadge(v);
-  sub.innerHTML = v.status==="indexed"
-    ? `${esc(b.label)}`
-    : `<span class="${b.c}">${b.icon} ${esc(b.label)}</span>`;
-
-  // Extras, fenced off: the source link and turning the still into a play button
-  // are additions to a hero that is already correct without them, so they get
-  // their own failure. The still becomes the same player modal a citation opens
-  // — from 0:00, nothing matched — and playing needs no index, so it works even
-  // while the sample is still embedding.
-  try{
-    renderSource(v);
-    const play=$("#heroPlay");
+  sub.textContent=status.label;
+  renderSource(v);
+  const moment=wholeVideo(v), play=$("#heroPlay");
+  if(yid || moment.media_url){
     play.disabled=false;
     play.setAttribute("aria-label",`Play “${v.title||v.id}” from the start`);
     $("#heroPlayBadge").classList.remove("hidden");
-    play.onclick=()=>openMoment([wholeVideo(v)], 0);
-  }catch(e){
-    console.warn("hero playback/source unavailable:", e);
-    noPlayback();
+    play.onclick=()=>openMoment([moment], 0);
+  }else{
+    sub.textContent+=" · Playback unavailable";
+  }
+  if(v.status==="indexed"){
+    SAMPLE_IDS=[v.id];
+    $("#go").disabled=false;
+    renderExamples(v.example_questions?.length ? v.example_questions
+      : ["What is this video about?", "What scenes are in this video?"]);
   }
 })();
 
 /* ---------- ask ---------- */
 const qEl=$("#q");
 function autogrow(){ qEl.style.height="auto"; qEl.style.height=Math.min(qEl.scrollHeight,260)+"px"; }
-qEl.addEventListener("input",()=>{ autogrow(); ghostSync(); });
-qEl.addEventListener("focus",ghostSync);
-qEl.addEventListener("blur",ghostSync);
+qEl.addEventListener("input",autogrow);
 qEl.addEventListener("keydown",e=>{ if(e.key==="Enter"&&!e.shiftKey){ e.preventDefault(); ask(); }});
 document.addEventListener("keydown",e=>{
   const tag=(document.activeElement||{}).tagName||"";
-  if(e.key==="/" && document.activeElement!==qEl && !/^(INPUT|TEXTAREA)$/.test(tag)){
+  if(e.key==="/" && $("#modal").classList.contains("hidden") && document.activeElement!==qEl && !/^(INPUT|TEXTAREA)$/.test(tag)){
     e.preventDefault(); qEl.focus();
   }
 });
@@ -297,7 +266,7 @@ async function askStreaming(q, signal){
 
 let _ctl=null;
 async function ask(){
-  const q=qEl.value.trim(); if(!q) return;
+  const q=qEl.value.trim(); if(!q || !SAMPLE_IDS.length) return;
   if(_ctl) _ctl.abort();
   const ctl=_ctl=new AbortController();
   $("#results").classList.remove("hidden");
@@ -308,7 +277,7 @@ async function ask(){
     <div class="shimmer h-5 w-full rounded"></div>
     <div class="shimmer h-5 w-5/6 rounded"></div></div>`;
   $("#sources-wrap").classList.remove("hidden");
-  $("#sources").innerHTML=skeletons(3);
+  $("#sources").innerHTML=`<div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">${skeletons(3)}</div>`;
   $("#go").disabled=true; $("#go").textContent="Thinking…"; $("#go").classList.add("busy");
   $("#results").scrollIntoView({behavior: REDUCED?"auto":"smooth", block:"start"});
   try{
@@ -323,7 +292,7 @@ async function ask(){
     $("#article").innerHTML=html;
     if(CITES.length){
       $("#sources-wrap").classList.remove("hidden");
-      $("#sources").innerHTML=CITES.map((c,i)=>momentCard(c,i)).join("");
+      $("#sources").innerHTML=momentGroups(CITES,r.answer,"sm:grid-cols-2 lg:grid-cols-3 gap-4");
       $$("#sources .source").forEach(el=>el.onclick=()=>openMoment(CITES,+el.dataset.n));
     } else {
       $("#sources-wrap").classList.add("hidden"); $("#sources").innerHTML="";
@@ -349,28 +318,14 @@ $("#article").addEventListener("click",e=>{
   const c=e.target.closest(".cite"); if(c) openMoment(CITES,+c.dataset.n);
 });
 
-/* ---------- typewriter placeholder + example chips ---------- */
-const EXAMPLES=["what is a large language model","how an LLM predicts the next word",
-  "an animation of a neural network","training a model on huge amounts of text"];
-function ghostIdle(){ return !qEl.value && document.activeElement!==qEl; }
-function ghostSync(){ $("#ghost").classList.toggle("hide", !ghostIdle()); }
-(function typewriter(){
-  const ghost=$("#ghost");
-  if(REDUCED){ ghost.textContent="Ask about anything shown on screen…"; return; }
-  const caret='<span class="caret"></span>';
-  let i=0, ch=0, dir=1;
-  (function tick(){
-    if(!ghostIdle()) return setTimeout(tick,400);
-    const full=EXAMPLES[i%EXAMPLES.length];
-    ch+=dir;
-    ghost.innerHTML=esc(full.slice(0,Math.max(ch,0)))+caret;
-    if(dir>0&&ch>=full.length){ dir=-1; return setTimeout(tick,2000); }
-    if(dir<0&&ch<=0){ dir=1; i++; return setTimeout(tick,320); }
-    setTimeout(tick, dir>0?46:22);
-  })();
-})();
-
-$("#examples").innerHTML=EXAMPLES.map(q=>`<span class="chip">${esc(q)}</span>`).join("");
-$$("#examples .chip").forEach(c=>c.onclick=()=>{
-  qEl.value=c.textContent; autogrow(); ghostSync(); ask();
-});
+function renderExamples(questions){
+  const examples=$("#examples");
+  examples.replaceChildren(...questions.map(question=>{
+    const button=document.createElement("button");
+    button.type="button";
+    button.className="chip";
+    button.textContent=question;
+    button.onclick=()=>{ qEl.value=question; autogrow(); ask(); };
+    return button;
+  }));
+}

@@ -291,15 +291,26 @@ def list_videos(user_id: str, status: str | None = None,
 # ── Sessions (a folder of videos + the chat about them) ───────────────────────
 
 def create_session(session_id: str, user_id: str, title: str,
-                   kind: str = "own") -> dict:
+                   kind: str = "own", *, copy_videos_from: str | None = None) -> dict:
     with pool().connection() as conn:
-        return conn.execute(
+        row = conn.execute(
             """
             INSERT INTO ms_sessions (id, user_id, title, kind)
             VALUES (%s, %s, %s, %s) RETURNING *
             """,
             (session_id, user_id, title, kind),
         ).fetchone()
+        if copy_videos_from:
+            conn.execute(
+                """
+                INSERT INTO ms_session_videos (session_id, video_id, added_at)
+                SELECT %s, sv.video_id, sv.added_at FROM ms_session_videos sv
+                JOIN ms_sessions s ON s.id = sv.session_id
+                WHERE s.id = %s AND s.user_id = %s
+                """,
+                (session_id, copy_videos_from, user_id),
+            )
+        return row
 
 
 def list_sessions(user_id: str) -> list[dict]:
@@ -407,7 +418,7 @@ def add_message(session_id: str, role: str, content: str,
     return row
 
 
-def list_messages(session_id: str, limit: int = 200) -> list[dict]:
+def list_messages(session_id: str, limit: int | None = 200) -> list[dict]:
     with pool().connection() as conn:
         return conn.execute(
             "SELECT * FROM ms_messages WHERE session_id = %s ORDER BY id LIMIT %s",

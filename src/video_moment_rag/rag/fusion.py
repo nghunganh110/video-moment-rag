@@ -12,6 +12,35 @@ from ..config import (
     TEXT_CONFIDENCE_THRESHOLD,
 )
 
+_POINT_MODALITIES = ("frame", "ocr", "caption")
+_POINT_TOLERANCE_S = 2.0
+
+
+def _hit_time(hit: dict) -> float:
+    if hit.get("modality") in (*_POINT_MODALITIES, "metadata") and "ms" in hit:
+        return hit["ms"] / 1000.0
+    return float(hit.get("t_start", hit.get("ms", 0) / 1000.0))
+
+
+def _hit_end(hit: dict) -> float:
+    return max(_hit_time(hit), float(hit.get("t_end", _hit_time(hit))))
+
+
+def _point_aligned(a: dict, b: dict, tolerance: float) -> bool:
+    ta, tb = _hit_time(a), _hit_time(b)
+    if ta == tb:
+        return True
+    if a["modality"] == b["modality"] or abs(ta - tb) > tolerance:
+        return False
+    # OCR spans are backed by repeated reads of the same text. Frames and
+    # captions with indexed timestamps are otherwise only joined at the same point.
+    if a["modality"] == "ocr" and ta <= tb <= _hit_end(a):
+        return True
+    if b["modality"] == "ocr" and tb <= ta <= _hit_end(b):
+        return True
+    # Older callers may supply bare point hits without any indexed span.
+    return "t_start" not in a and "t_start" not in b
+
 
 def _merge_structured_metadata(window: dict[str, Any], hit: dict[str, Any]) -> None:
     """Propagate optional structured metadata fields from any branch hit onto the fused window."""
@@ -56,10 +85,7 @@ def _fuse(
     rrf_k: int | None = None,
     fusion_window_s: float | None = None,
 ) -> list[dict]:
-    """Reciprocal-Rank-Fusion across up to 4 branches (frame, transcript, OCR, semantic caption).
-
-    Preserves exact 3-branch behavior when `caption_hits` and `metadata_boost_terms` are omitted.
-    """
+    """Fuse point evidence first so a long transcript cannot join distinct scenes."""
     k = RRF_K if rrf_k is None else rrf_k
     win_s = FUSION_WINDOW_S if fusion_window_s is None else fusion_window_s
     boost = CROSS_MODAL_BOOST if cross_modal_boost is None else cross_modal_boost
@@ -67,27 +93,33 @@ def _fuse(
     def ranked(hits: list[dict], modality: str) -> list[dict]:
         out = []
         for rank, h in enumerate(hits):
-            t = float(h.get("t_start", h.get("ms", 0) / 1000.0))
-            out.append({**h, "modality": modality, "rrf": 1.0 / (k + rank), "t": t})
+            hit = {**h, "modality": modality, "rrf": 1.0 / (k + rank)}
+            out.append({**hit, "t": _hit_time(hit)})
         return out
 
-    all_hits = ranked(visual_hits, "frame") + ranked(text_hits, "text")
-    if ocr_hits:
-        all_hits.extend(ranked(ocr_hits, "ocr"))
-    if caption_hits:
-        all_hits.extend(ranked(caption_hits, "caption"))
+    point_hits = ranked(visual_hits, "frame") + ranked(ocr_hits or [], "ocr")
+    point_hits += ranked(caption_hits or [], "caption")
+
+    def aligned(w: dict, h: dict) -> bool:
+        if h["modality"] != "text":
+            return all(
+                _point_aligned(p, h, min(win_s, _POINT_TOLERANCE_S))
+                for mod in _POINT_MODALITIES if (p := w[mod])
+            )
+        if any(w[mod] for mod in _POINT_MODALITIES):
+            return h["t"] <= w["t"] <= _hit_end(h) or (
+                "t_end" not in h and abs(w["t"] - h["t"]) <= win_s
+            )
+        return abs(w["t"] - h["t"]) <= win_s
 
     windows: list[dict] = []
-    for h in sorted(all_hits, key=lambda x: x["rrf"], reverse=True):
-        w = next(
-            (
-                w
-                for w in windows
-                if w["video_id"] == h["video_id"]
-                and w["owner"] == h.get("user_id")
-                and abs(w["t"] - h["t"]) <= win_s
-            ),
-            None,
+    for h in point_hits + ranked(text_hits, "text"):
+        w = min(
+            (w for w in windows
+             if w["video_id"] == h["video_id"] and w["owner"] == h.get("user_id")
+             and aligned(w, h)),
+            key=lambda w: abs(w["t"] - h["t"]),
+            default=None,
         )
         if w is None:
             w = {

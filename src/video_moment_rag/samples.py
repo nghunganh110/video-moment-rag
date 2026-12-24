@@ -21,6 +21,11 @@ SAMPLE_VIDEOS = [
         # link, in their own name, not just a video id.
         "author": "3Blue1Brown",
         "author_url": "https://www.youtube.com/@3blue1brown",
+        "example_questions": [
+            "What is a large language model?",
+            "How does an LLM predict the next word?",
+            "Where is the neural network shown?",
+        ],
     },
 ]
 
@@ -47,3 +52,10 @@ def sample_attribution(video_id: str) -> dict:
         if sample_video_id(v["url"]) == video_id:
             return {"author": v.get("author"), "author_url": v.get("author_url")}
     return {"author": None, "author_url": None}
+
+
+def sample_questions(video_id: str) -> list[str]:
+    for sample in SAMPLE_VIDEOS:
+        if sample_video_id(sample["url"]) == video_id:
+            return sample.get("example_questions", [])
+    return []

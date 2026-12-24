@@ -512,7 +512,7 @@ OCR_ENGINE = os.getenv("OCR_ENGINE", "auto").strip().lower()
 OCR_TESSERACT_LANG = os.getenv("OCR_TESSERACT_LANG", "eng").strip()
 ENABLE_AGENTIC_QUERY = _envbool("ENABLE_AGENTIC_QUERY", False)
 OCR_CONFIDENCE_THRESHOLD = _float("OCR_CONFIDENCE_THRESHOLD", 0.45)
-OCR_STRONG = _float("OCR_STRONG", 0.75)
+OCR_STRONG = _float("OCR_STRONG", 0.90)
 
 # --- Structured metadata, VLM frame captions & clip grounding ----------------
 # Optional VLM-generated semantic captions per sampled moment (off by default to

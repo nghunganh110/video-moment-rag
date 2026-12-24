@@ -124,20 +124,33 @@ function partsLine(parts){
     ${parts.map((p,i)=>`<span class="inline-block mr-2"><span class="text-[9px] px-1 rounded border border-line text-muted mr-1">Q${i+1}</span>${esc(p)}</span>`).join("")}
   </div>`;
 }
-/* Text-only moments have no frame; they're always YouTube, so fall back to the
-   video's thumbnail rather than showing an empty box. */
 function thumbOf(c){
-  const yid=ytIdOf(c);
-  // matched frame -> the video's own still nearest this moment (text-only) ->
-  // YouTube cover as a last resort. Uploads have no cover, so `preview` is what
-  // keeps a "said" upload moment from showing an empty box.
-  return c.thumbnail || c.preview || (yid ? `https://img.youtube.com/vi/${yid}/hqdefault.jpg` : null);
+  return c.thumbnail || c.preview || null;
+}
+function nearbyFrame(c){
+  if(c.preview_only) return "Video preview";
+  return c.frame_ms != null && c.frame_ms !== c.ms ? `Nearby frame · ${c.frame_timestamp}` : "";
+}
+function momentGroups(citations, answer, columns){
+  const cited=new Set(Array.from((answer||"").matchAll(/\[(\d+(?:\s*,\s*\d+)*)\]/g))
+    .flatMap(match=>match[1].split(",").map(Number)));
+  const referenced=citations.filter(c=>cited.has(c.n));
+  const remaining=citations.filter(c=>!cited.has(c.n));
+  return [
+    ["Cited moments", referenced],
+    [referenced.length ? "Other retrieved moments" : "Retrieved moments", remaining],
+  ].filter(([, cards])=>cards.length).map(([label, cards])=>`
+    <section class="moment-group">
+      <h3 class="text-[13px] font-semibold mb-2">${label}</h3>
+      <div class="grid ${columns}">${cards.map((c,i)=>momentCard(c,i)).join("")}</div>
+    </section>`).join("");
 }
 /* A /api/videos row as something openMoment() can play: the video itself, from
    0:00, with no matched moment attached. */
 function wholeVideo(v){
   return {n:0, whole:true, video_id:v.id, title:v.title||v.id, url:v.url||"",
-          author:v.author||"", ms:0, timestamp:"0:00", deeplink:v.url||""};
+          author:v.author, ms:0, timestamp:"0:00", deeplink:v.url,
+          thumbnail:v.thumbnail, media_url:v.media_url};
 }
 /* "youtu.be/LPZh9BOjkQs" — a URL you can read at 12px. */
 function shortUrl(url){
@@ -145,13 +158,14 @@ function shortUrl(url){
 }
 function momentCard(c, i){
   const img=thumbOf(c);
+  const nearby=nearbyFrame(c);
   const thumb = img
-    ? `<img loading="lazy" src="${esc(img)}" class="w-full h-full object-cover" onerror="this.style.opacity=0">`
+    ? `<img loading="lazy" alt="" src="${esc(img)}" class="w-full h-full object-cover" onerror="this.style.opacity=0">`
     : `<div class="w-full h-full flex items-center justify-center text-muted text-xs p-2 text-center">No matching frame</div>`;
   const quote = c.transcript
     ? `<div class="text-[11px] text-muted italic mt-1 line-clamp-2">“${esc(c.transcript)}”</div>` : "";
   const onscreen = c.ocr_text
-    ? `<div class="text-[11px] text-muted mt-1 line-clamp-2">On screen · ${esc(c.ocr_text)}</div>` : "";
+    ? `<div class="text-[11px] text-muted mt-1 line-clamp-2">OCR · ${esc(c.ocr_text)}</div>` : "";
   // Who said it (diarization), when present.
   const spk = c.speaker
     ? `<div class="text-[10px] font-600 text-coral2 mt-1 truncate">🎙 ${esc(c.speaker)}</div>` : "";
@@ -175,6 +189,7 @@ function momentCard(c, i){
         ${rel}
       </div>
       <div class="text-[12px] font-600 leading-snug line-clamp-2">${esc(c.title||c.video_id)}</div>
+      ${nearby ? `<div class="text-[11px] text-muted mt-1">${esc(nearby)}</div>` : ""}
       ${spk}
       ${quote}
       ${onscreen}
@@ -188,33 +203,47 @@ function momentCard(c, i){
    current time — that's what moves the transcript); uploads through <video>.
    The full transcript comes from /api/transcript (durable GCP copy): every line
    is click-to-seek, and the line at the current time highlights + auto-scrolls. */
-let MODAL_LIST=[];
 let YTP=null, VIDEOEL=null, SYNC=null, CUES=[], ACTIVELINE=-1, _ytApiP=null;
+let playerRequest=null, playerTimeout=null, modalOpener=null;
 
-function ytApi(){                                   // load the IFrame API once
-  if(window.YT && window.YT.Player) return Promise.resolve(window.YT);
+function ytApi(){
+  if(window.YT?.Player) return Promise.resolve(window.YT);
   if(_ytApiP) return _ytApiP;
-  _ytApiP=new Promise(res=>{
-    const prev=window.onYouTubeIframeAPIReady;
-    window.onYouTubeIframeAPIReady=()=>{ if(prev)prev(); res(window.YT); };
-    const s=document.createElement("script"); s.src="https://www.youtube.com/iframe_api";
-    document.head.appendChild(s);
+  const script=document.createElement("script");
+  _ytApiP=new Promise((resolve,reject)=>{
+    const previous=window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady=()=>{ if(previous) previous(); resolve(window.YT); };
+    script.src="https://www.youtube.com/iframe_api";
+    script.onerror=reject;
+    document.head.appendChild(script);
+  }).catch(error=>{
+    script.remove();
+    _ytApiP=null;
+    throw error;
   });
   return _ytApiP;
 }
 function fmtT(s){ s=Math.max(0,Math.floor(s||0)); return `${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`; }
-function stopSync(){ if(SYNC){ clearInterval(SYNC); SYNC=null; } }
+function stopSync(){ clearInterval(SYNC); SYNC=null; }
 function teardownPlayer(){
+  playerRequest?.abort();
+  playerRequest=null;
+  clearTimeout(playerTimeout);
   stopSync();
-  try{ if(YTP&&YTP.destroy) YTP.destroy(); }catch(e){}
+  try{ YTP?.destroy(); }catch{}
+  VIDEOEL?.pause();
   YTP=null; VIDEOEL=null; CUES=[]; ACTIVELINE=-1;
-  const box=$("#playerBox"); if(box) box.innerHTML="";
-  const p=$("#transcriptPanel"); if(p) p.innerHTML="";
+  $("#playerBox").replaceChildren();
+  $("#transcriptPanel").replaceChildren();
+  $("#transcriptWrap").classList.add("hidden");
+  $("#mTranscriptHint").classList.add("hidden");
 }
 function seekTo(t){
-  const s=Math.floor(t);
-  if(YTP&&YTP.seekTo){ YTP.seekTo(s,true); if(YTP.playVideo) YTP.playVideo(); }
-  else if(VIDEOEL){ try{ VIDEOEL.currentTime=s; if(VIDEOEL.play) VIDEOEL.play(); }catch(e){} }
+  if(YTP?.seekTo){ YTP.seekTo(t,true); YTP.playVideo(); }
+  else if(VIDEOEL){
+    VIDEOEL.currentTime=t;
+    VIDEOEL.play().catch(()=>{});
+  }
 }
 function highlightAt(t){                            // move the transcript with time
   if(!CUES.length) return;
@@ -226,79 +255,104 @@ function highlightAt(t){                            // move the transcript with 
   lines.forEach((el,i)=>el.classList.toggle("active", i===idx));
   if(idx>=0 && lines[idx]) lines[idx].scrollIntoView({block:"nearest", behavior:"smooth"});
 }
-async function loadTranscript(c, secs){             // GCP-only; no transcript -> hide panel
-  const panel=$("#transcriptPanel"), wrap=$("#transcriptWrap");
-  if(!panel || !wrap) return;
-  CUES=[]; ACTIVELINE=-1;
-  panel.innerHTML=`<div class="p-3 text-xs text-muted">Loading transcript…</div>`;
+async function loadTranscript(c, secs, request){
   try{
-    const r=await api(`/api/transcript/${encodeURIComponent(c.video_id)}`);
-    if(!r.ok) throw new Error("no transcript");
-    CUES=(await r.json()).chunks||[];
-  }catch(e){ CUES=[]; }
-  if(!CUES.length){ wrap.classList.add("hidden"); return; }
-  wrap.classList.remove("hidden");
-  panel.innerHTML=CUES.map(cu=>
-    `<button class="tline" data-t="${cu.t_start||0}"><span class="ts">${fmtT(cu.t_start)}</span>${esc(cu.text||"")}</button>`
-  ).join("");
-  $$("#transcriptPanel .tline").forEach(el=>el.onclick=()=>seekTo(+el.dataset.t));
-  highlightAt(secs);
+    const {chunks}=await apiJSON(`/api/transcript/${encodeURIComponent(c.video_id)}`, {signal:request.signal});
+    if(request.signal.aborted || !chunks?.length) return;
+    CUES=chunks;
+    $("#transcriptPanel").innerHTML=CUES.map(cu=>
+      `<button class="tline" data-t="${Number(cu.t_start)||0}"><span class="ts">${fmtT(cu.t_start)}</span>${esc(cu.text||"")}</button>`
+    ).join("");
+    $$("#transcriptPanel .tline").forEach(el=>el.onclick=()=>seekTo(+el.dataset.t));
+    $("#transcriptWrap").classList.remove("hidden");
+    $("#mTranscriptHint").classList.remove("hidden");
+    highlightAt(VIDEOEL?.currentTime || secs);
+  }catch{}  // Playback also works if the transcript request fails.
 }
 
-/* Same modal, same transcript sync, but opened on the video itself rather than a
-   retrieved moment — `whole:true` says so, and only the framing copy changes
-   (there is no "matched frame" when nothing was matched). Build one with
-   wholeVideo() below. */
 function openMoment(list, n){
-  MODAL_LIST=list||[];
-  const c=MODAL_LIST.find(x=>x.n===n); if(!c) return;
-  const secs=Math.floor((c.ms||0)/1000);
-  $("#mTitle").textContent=c.title||c.video_id;
-  $("#mMeta").textContent = c.whole
-    ? (c.author ? `By ${c.author} · playing from the start` : "Playing from the start")
-    : c.transcript ? `“${c.transcript}”` : `Moment at ${c.timestamp}`;
-  const preview=thumbOf(c);
-  $("#mFrame").style.display = preview ? "" : "none";
-  if(preview) $("#mFrame").src=preview;
-  const isFrame=!!c.thumbnail;
-  $("#mFrameLabel").textContent = c.whole ? "The whole video"
-    : isFrame ? "Matched frame" : "Matched on transcript";
-  $("#mFrameDesc").textContent = c.whole
-    ? "Nothing was searched for yet. This is the source, playing from 0:00. The transcript beside it is click-to-jump."
-    : isFrame
-    ? "This is what CLIP matched your question against: the still it judged closest to what you asked."
-    : "This moment matched on what was said (transcript). The still is the video at that moment. Press play to jump to the exact spot.";
-  $("#mOut").href=c.deeplink||"#";
-
+  const c=list?.find(x=>x.n===n); if(!c) return;
+  if($("#modal").classList.contains("hidden")) modalOpener=document.activeElement;
   teardownPlayer();
+  const request=playerRequest=new AbortController();
+  const secs=(c.ms||0)/1000;
+  $("#mTitle").textContent=c.title||c.video_id;
+  $("#mMeta").textContent=c.whole ? (c.author ? `By ${c.author}` : "")
+    : c.transcript ? `“${c.transcript}”` : `Moment at ${c.timestamp}`;
+  const preview=thumbOf(c), frame=$("#mFrame");
+  const nearby=nearbyFrame(c);
+  frame.hidden=!preview;
+  if(preview) frame.src=preview; else frame.removeAttribute("src");
+  $("#mFrameLabel").textContent=c.whole ? "Video source"
+    : nearby || `Moment at ${c.timestamp}`;
+  $("#mFrameDesc").textContent=c.ocr_text ? `OCR at ${c.timestamp} · ${c.ocr_text}`
+    : c.semantic_caption || "";
+  const source=$("#mOut");
+  const link=c.deeplink || c.url;
+  const sourceAvailable=/^https?:\/\//i.test(link||"");
+  source.classList.toggle("hidden", !sourceAvailable);
+  if(sourceAvailable) source.href=link; else source.removeAttribute("href");
+
   $("#modal").classList.remove("hidden");
   document.body.style.overflow="hidden";
+  $("#mClose").focus();
   const box=$("#playerBox"), yid=ytIdOf(c);
+  const unavailable=()=>{
+    if(request.signal.aborted) return;
+    teardownPlayer();
+    box.innerHTML=`<p role="status" class="player-status">Playback unavailable for this video.</p>`;
+  };
+  if(!yid && !c.media_url){ unavailable(); return; }
+  playerTimeout=setTimeout(unavailable,12000);
   if(yid){
-    box.innerHTML=`<div id="ytplayer" class="w-full h-full"></div>`;
+    const mount=document.createElement("div");
+    mount.className="w-full h-full";
+    box.append(mount);
     ytApi().then(YT=>{
-      YTP=new YT.Player("ytplayer",{
+      if(request.signal.aborted) return;
+      YTP=new YT.Player(mount,{
         videoId:yid,
-        playerVars:{start:secs, autoplay:1, rel:0, modestbranding:1, playsinline:1},
-        events:{ onReady:e=>{
-          try{ e.target.seekTo(secs,true); e.target.playVideo(); }catch(_){}
-          stopSync(); SYNC=setInterval(()=>{ try{ highlightAt(YTP.getCurrentTime()); }catch(_){} }, 500);
-        } }
+        playerVars:{start:Math.floor(secs), autoplay:1, rel:0, playsinline:1},
+        events:{
+          onReady:e=>{
+            if(request.signal.aborted) return;
+            clearTimeout(playerTimeout);
+            e.target.seekTo(secs,true);
+            e.target.playVideo();
+            SYNC=setInterval(()=>highlightAt(e.target.getCurrentTime()),500);
+          },
+          onError:unavailable,
+        },
       });
-    });
+    }).catch(unavailable);
   } else {
-    box.innerHTML=`<video class="w-full h-full" controls autoplay playsinline src="${esc(c.media_url||('/api/video/'+c.video_id))}"></video>`;
-    VIDEOEL=box.querySelector("video");
-    const seek=()=>{ try{VIDEOEL.currentTime=secs;}catch(e){} };
-    if(VIDEOEL.readyState>=1) seek(); else VIDEOEL.addEventListener("loadedmetadata",seek,{once:true});
-    VIDEOEL.addEventListener("timeupdate",()=>highlightAt(VIDEOEL.currentTime));
+    const video=VIDEOEL=document.createElement("video");
+    video.className="w-full h-full";
+    video.controls=true;
+    video.autoplay=true;
+    video.playsInline=true;
+    video.addEventListener("loadedmetadata",e=>{
+      if(e.currentTarget!==VIDEOEL || request.signal.aborted) return;
+      clearTimeout(playerTimeout);
+      e.currentTarget.currentTime=secs;
+    });
+    video.addEventListener("timeupdate",e=>{
+      if(e.currentTarget===VIDEOEL && !request.signal.aborted) highlightAt(e.currentTarget.currentTime);
+    });
+    video.addEventListener("error",unavailable);
+    video.src=c.media_url;
+    box.append(video);
   }
-  loadTranscript(c, secs);
+  loadTranscript(c, secs, request);
 }
 function closeModal(){
+  const modal=$("#modal");
+  if(!modal || modal.classList.contains("hidden")) return;
   teardownPlayer();
-  const m=$("#modal"); if(m) m.classList.add("hidden");
+  modal.classList.add("hidden");
   document.body.style.overflow="";
+  modalOpener?.focus();
+  modalOpener=null;
 }
 function wireModal(){
   if(!$("#modal")) return;
